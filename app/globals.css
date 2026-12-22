@@ -1,26 +1,47 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fffbfc;
+  --foreground: #1f1319;
+  --queen-pink: #ff6fb8;
+  --queen-pink-dark: #e6529d;
+  --queen-rose: #f9a8d4;
+  --queen-blush: #fff0f7;
+  --queen-gold: #d99b52;
+  --queen-gold-light: #fbf3e4;
+  --queen-dark: #1f1319;
+  --queen-muted: #6b5360;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-queen-pink: var(--queen-pink);
+  --color-queen-pink-dark: var(--queen-pink-dark);
+  --color-queen-rose: var(--queen-rose);
+  --color-queen-blush: var(--queen-blush);
+  --color-queen-gold: var(--queen-gold);
+  --color-queen-gold-light: var(--queen-gold-light);
+  --color-queen-dark: var(--queen-dark);
+  --color-queen-muted: var(--queen-muted);
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-montserrat), ui-sans-serif, system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
 }
