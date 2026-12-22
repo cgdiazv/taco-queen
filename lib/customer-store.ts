@@ -357,6 +357,12 @@ export interface AdminCustomerDTO {
   name: string;
   email: string;
   phone: string;
+  company: string;
+  address: string;
+  city: string;
+  state: string;
+  postcode: string;
+  country: string;
   userId: string;
   squareCustomerId: string;
   source: CustomerSource;
@@ -365,6 +371,64 @@ export interface AdminCustomerDTO {
   notes: string;
   lastOrderAtIso: string | null;
   updatedAtIso: string | null;
+}
+
+export interface CustomerOrderSummaryDTO {
+  id: string;
+  reference: string;
+  status: string;
+  total: number;
+  itemCount: number;
+  dateIso: string | null;
+}
+
+function docToCustomerDTO(
+  id: string,
+  d: Record<string, unknown>
+): AdminCustomerDTO & { sortMs: number } {
+  const rawSource = String(d.source ?? "website");
+  const source: CustomerSource =
+    rawSource === "square_pos" || rawSource === "both" ? rawSource : "website";
+
+  const lastOrderTs = d.lastOrderAt instanceof Timestamp ? d.lastOrderAt : null;
+  const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt : null;
+
+  return {
+    id,
+    name: typeof d.name === "string" && d.name.trim() ? d.name.trim() : "Guest",
+    email: typeof d.email === "string" ? d.email : "",
+    phone: typeof d.phone === "string" ? d.phone : "",
+    company: typeof d.company === "string" ? d.company : "",
+    address: typeof d.address === "string" ? d.address : "",
+    city: typeof d.city === "string" ? d.city : "",
+    state: typeof d.state === "string" ? d.state : "",
+    postcode: typeof d.postcode === "string" ? d.postcode : "",
+    country: typeof d.country === "string" ? d.country : "",
+    userId: typeof d.userId === "string" ? d.userId : "",
+    squareCustomerId:
+      typeof d.squareCustomerId === "string" ? d.squareCustomerId : "",
+    source,
+    orderCount:
+      typeof d.orderCount === "number" && Number.isFinite(d.orderCount)
+        ? d.orderCount
+        : 0,
+    totalSpent:
+      typeof d.totalSpent === "number" && Number.isFinite(d.totalSpent)
+        ? d.totalSpent
+        : 0,
+    notes: typeof d.notes === "string" ? d.notes : "",
+    lastOrderAtIso: lastOrderTs ? lastOrderTs.toDate().toISOString() : null,
+    updatedAtIso: updatedTs ? updatedTs.toDate().toISOString() : null,
+    sortMs: lastOrderTs?.toMillis() ?? updatedTs?.toMillis() ?? 0,
+  };
+}
+
+function stripSortMs(
+  row: AdminCustomerDTO & { sortMs: number }
+): AdminCustomerDTO {
+  const { sortMs: _unused, ...dto } = row;
+  void _unused;
+  return dto;
 }
 
 export async function listCustomersForAdmin(): Promise<AdminCustomerDTO[]> {
@@ -376,60 +440,259 @@ export async function listCustomersForAdmin(): Promise<AdminCustomerDTO[]> {
   }
 
   const snap = await adminDb.collection(CUSTOMERS_COLLECTION).get();
-  const rows: Array<AdminCustomerDTO & { sortMs: number }> = snap.docs.map(
-    (docSnap) => {
-      const d = docSnap.data();
-      const rawSource = String(d.source ?? "website");
-      const source: CustomerSource =
-        rawSource === "square_pos" || rawSource === "both"
-          ? rawSource
-          : "website";
+  const rows = snap.docs.map((docSnap) =>
+    docToCustomerDTO(docSnap.id, docSnap.data())
+  );
+  rows.sort((a, b) => b.sortMs - a.sortMs);
+  return rows.map(stripSortMs);
+}
 
-      const lastOrderTs =
-        d.lastOrderAt instanceof Timestamp ? d.lastOrderAt : null;
-      const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt : null;
+export async function getCustomerByIdForAdmin(customerId: string): Promise<{
+  customer: AdminCustomerDTO;
+  orders: CustomerOrderSummaryDTO[];
+} | null> {
+  const adminDb = getAdminDb();
+  if (!adminDb) {
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
+  }
 
-      return {
-        id: docSnap.id,
-        name:
-          typeof d.name === "string" && d.name.trim() ? d.name.trim() : "Guest",
-        email: typeof d.email === "string" ? d.email : "",
-        phone: typeof d.phone === "string" ? d.phone : "",
-        userId: typeof d.userId === "string" ? d.userId : "",
-        squareCustomerId:
-          typeof d.squareCustomerId === "string" ? d.squareCustomerId : "",
-        source,
-        orderCount:
-          typeof d.orderCount === "number" && Number.isFinite(d.orderCount)
-            ? d.orderCount
-            : 0,
-        totalSpent:
-          typeof d.totalSpent === "number" && Number.isFinite(d.totalSpent)
-            ? d.totalSpent
-            : 0,
-        notes: typeof d.notes === "string" ? d.notes : "",
-        lastOrderAtIso: lastOrderTs ? lastOrderTs.toDate().toISOString() : null,
-        updatedAtIso: updatedTs ? updatedTs.toDate().toISOString() : null,
-        sortMs: lastOrderTs?.toMillis() ?? updatedTs?.toMillis() ?? 0,
-      };
+  const snap = await adminDb
+    .collection(CUSTOMERS_COLLECTION)
+    .doc(customerId)
+    .get();
+  if (!snap.exists) return null;
+
+  const data = snap.data() ?? {};
+  const customer = stripSortMs(docToCustomerDTO(snap.id, data));
+
+  // Fetch matching orders for this customer (and fall back address if blank)
+  const ordersSnap = await adminDb.collection("orders").get();
+  const targetEmail = normalizeEmail(customer.email);
+  const targetPhone = normalizePhone(customer.phone);
+
+  const matched: Array<CustomerOrderSummaryDTO & { sortMs: number }> = [];
+  for (const orderDoc of ordersSnap.docs) {
+    const od = orderDoc.data();
+    const orderEmail = normalizeEmail(
+      typeof od.customerEmail === "string" ? od.customerEmail : ""
+    );
+    const orderPhone = normalizePhone(
+      typeof od.customerPhone === "string" ? od.customerPhone : ""
+    );
+
+    const isMatch =
+      (targetEmail && orderEmail === targetEmail) ||
+      (targetPhone && orderPhone === targetPhone);
+    if (!isMatch) continue;
+
+    const createdAt =
+      od.createdAt instanceof Timestamp ? od.createdAt : null;
+    const items = Array.isArray(od.items)
+      ? (od.items as Array<{ quantity?: number }>)
+      : [];
+    const itemCount = items.reduce(
+      (sum, item) =>
+        sum + (typeof item.quantity === "number" ? item.quantity : 1),
+      0
+    );
+
+    matched.push({
+      id: orderDoc.id,
+      reference: String(od.reference ?? orderDoc.id),
+      status: String(od.status ?? "Preparing"),
+      total: typeof od.total === "number" ? od.total : 0,
+      itemCount,
+      dateIso: createdAt ? createdAt.toDate().toISOString() : null,
+      sortMs: createdAt?.toMillis() ?? 0,
+    });
+
+    // Populate address fields for preview if customer record hasn't stored them yet
+    if (!customer.address && typeof od.billingAddress === "string" && od.billingAddress) {
+      customer.address = od.billingAddress;
+      customer.city = typeof od.billingCity === "string" ? od.billingCity : customer.city;
+      customer.state = typeof od.billingState === "string" ? od.billingState : customer.state;
+      customer.postcode = typeof od.billingPostcode === "string" ? od.billingPostcode : customer.postcode;
+      customer.country = typeof od.billingCountry === "string" ? od.billingCountry : customer.country;
+      if (!customer.company && typeof od.billingCompany === "string") {
+        customer.company = od.billingCompany;
+      }
     }
+  }
+
+  matched.sort((a, b) => b.sortMs - a.sortMs);
+  return {
+    customer,
+    orders: matched.map(({ sortMs: _s, ...rest }) => {
+      void _s;
+      return rest;
+    }),
+  };
+}
+
+export interface UpdateAdminCustomerInput {
+  name: string;
+  email: string;
+  phone: string;
+  company?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+  country?: string;
+  source?: CustomerSource;
+  notes?: string;
+  syncToSquare?: boolean;
+}
+
+export async function updateCustomerForAdmin(
+  customerId: string,
+  input: UpdateAdminCustomerInput
+): Promise<{
+  customer: AdminCustomerDTO;
+  squareSynced: boolean;
+  squareMessage?: string;
+}> {
+  const adminDb = getAdminDb();
+  if (!adminDb) {
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
+  }
+
+  const ref = adminDb.collection(CUSTOMERS_COLLECTION).doc(customerId);
+  const existingSnap = await ref.get();
+  if (!existingSnap.exists) {
+    throw new Error("Customer not found.");
+  }
+
+  const existing = existingSnap.data() ?? {};
+  const name = input.name.trim() || "Guest";
+  const email = normalizeEmail(input.email);
+  const phone = input.phone.trim();
+  const phoneNormalized = normalizePhone(phone);
+  const company = (input.company ?? "").trim().slice(0, 120);
+  const address = (input.address ?? "").trim().slice(0, 200);
+  const city = (input.city ?? "").trim().slice(0, 100);
+  const state = (input.state ?? "").trim().slice(0, 50);
+  const postcode = (input.postcode ?? "").trim().slice(0, 30);
+  const country = (input.country ?? "").trim().slice(0, 20);
+  const notes = (input.notes ?? "").trim().slice(0, 1000);
+  const source: CustomerSource =
+    input.source === "square_pos" || input.source === "both"
+      ? input.source
+      : "website";
+
+  let squareCustomerId =
+    typeof existing.squareCustomerId === "string"
+      ? existing.squareCustomerId
+      : "";
+  let squareSynced = false;
+  let squareMessage: string | undefined;
+
+  if (input.syncToSquare) {
+    const conn = await getValidSquareConnection();
+    if (conn) {
+      const { givenName, familyName } = splitFullName(name);
+      const squareBody: Record<string, unknown> = {
+        given_name: givenName,
+        family_name: familyName,
+        company_name: company,
+        note: notes,
+      };
+      if (email) squareBody.email_address = email;
+      if (phoneNormalized) squareBody.phone_number = phoneNormalized;
+      if (address || city || state || postcode) {
+        squareBody.address = {
+          address_line_1: address,
+          locality: city,
+          administrative_district_level_1: state,
+          postal_code: postcode,
+          country: country || "US",
+        };
+      }
+
+      if (squareCustomerId) {
+        const res = await squareFetch(
+          conn,
+          `/v2/customers/${encodeURIComponent(squareCustomerId)}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(squareBody),
+          }
+        );
+        if (res.ok) {
+          squareSynced = true;
+        } else {
+          const errPayload = (await res.json().catch(() => ({}))) as SquareErrorResponse;
+          squareMessage =
+            errPayload.errors?.[0]?.detail ||
+            `Square update returned HTTP ${res.status}.`;
+        }
+      } else if (email || phoneNormalized) {
+        const created = await findOrCreateSquareCustomer(conn, {
+          name,
+          email,
+          phone,
+          referenceId:
+            (typeof existing.userId === "string" && existing.userId) ||
+            email ||
+            customerId,
+        });
+        if (created.squareCustomerId) {
+          squareCustomerId = created.squareCustomerId;
+          squareSynced = true;
+        } else if (created.error) {
+          squareMessage = created.error;
+        }
+      }
+    } else {
+      squareMessage = "Square is not connected yet; saved to Firestore only.";
+    }
+  }
+
+  await ref.set(
+    {
+      name,
+      email,
+      phone,
+      phoneNormalized,
+      company,
+      address,
+      city,
+      state,
+      postcode,
+      country,
+      source,
+      notes,
+      squareCustomerId,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
   );
 
-  rows.sort((a, b) => b.sortMs - a.sortMs);
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    phone: row.phone,
-    userId: row.userId,
-    squareCustomerId: row.squareCustomerId,
-    source: row.source,
-    orderCount: row.orderCount,
-    totalSpent: row.totalSpent,
-    notes: row.notes,
-    lastOrderAtIso: row.lastOrderAtIso,
-    updatedAtIso: row.updatedAtIso,
-  }));
+  const updatedSnap = await ref.get();
+  return {
+    customer: stripSortMs(
+      docToCustomerDTO(updatedSnap.id, updatedSnap.data() ?? {})
+    ),
+    squareSynced,
+    squareMessage,
+  };
+}
+
+export async function deleteCustomerForAdmin(
+  customerId: string
+): Promise<void> {
+  const adminDb = getAdminDb();
+  if (!adminDb) {
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
+  }
+
+  await adminDb.collection(CUSTOMERS_COLLECTION).doc(customerId).delete();
 }
 
 export interface BackfillResult {

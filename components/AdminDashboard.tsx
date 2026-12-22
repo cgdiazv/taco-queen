@@ -2035,6 +2035,7 @@ export default function AdminDashboard() {
                         <th className="px-5 py-4">Square POS</th>
                         <th className="px-5 py-4">Orders</th>
                         <th className="px-5 py-4 text-right">Total Spent</th>
+                        <th className="w-24 px-5 py-4 text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-queen-rose/25">
@@ -2095,6 +2096,28 @@ export default function AdminDashboard() {
                           </td>
                           <td className="whitespace-nowrap px-5 py-4 text-right align-top font-display font-extrabold text-queen-dark">
                             {formatPrice(customer.totalSpent)}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-right align-top">
+                            <Link
+                              href={`/admin/customers/${customer.id}`}
+                              aria-label={`Edit ${customer.name}`}
+                              title={`Edit ${customer.name}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-none border border-queen-rose/50 bg-white text-queen-dark transition-colors hover:border-queen-pink hover:bg-queen-pink hover:text-white"
+                            >
+                              <svg
+                                className="h-4 w-4"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                              </svg>
+                            </Link>
                           </td>
                         </tr>
                       ))}

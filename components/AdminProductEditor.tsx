@@ -618,6 +618,12 @@ export default function AdminProductEditor({
               Orders
             </Link>
             <Link
+              href="/admin?section=customers"
+              className="flex w-full items-center gap-3 px-6 py-4 font-display text-xs font-bold uppercase tracking-wider text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              Customers
+            </Link>
+            <Link
               href="/admin?section=products"
               className="flex w-full items-center gap-3 bg-queen-pink px-6 py-4 font-display text-xs font-bold uppercase tracking-wider text-white"
             >
