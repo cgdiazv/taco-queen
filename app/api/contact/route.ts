@@ -13,6 +13,13 @@ interface ContactOrOrderPayload {
   name?: string;
   phone?: string;
   email?: string;
+  address?: string;
+  apt?: string;
+  city?: string;
+  state?: string;
+  zipCode?: string;
+  eventDate?: string;
+  attendees?: number;
   notes?: string;
   items?: OrderItemPayload[];
   total?: number;
@@ -72,6 +79,28 @@ export async function POST(request: Request) {
         ok: true,
         reference,
         message: `Thank you, ${name}! Pickup request ${reference} has been received. We'll reach out to ${phone} when your food is hot and ready.`,
+      },
+      { status: 201 }
+    );
+  }
+
+  if (type === "catering") {
+    const email = payload.email?.trim();
+    if (!email || !phone) {
+      return Response.json(
+        { error: "Please provide both your email and phone number." },
+        { status: 400 }
+      );
+    }
+
+    const reference = `TQ-CAT-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+    const dateNote = payload.eventDate ? ` for ${payload.eventDate}` : "";
+
+    return Response.json(
+      {
+        ok: true,
+        reference,
+        message: `Thank you, ${name}! Catering request ${reference}${dateNote} has been received. Our team will reach out to ${phone} soon.`,
       },
       { status: 201 }
     );

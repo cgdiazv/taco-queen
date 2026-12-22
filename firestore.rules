@@ -1,0 +1,277 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore
+// data structures for the Taco Queen web application, with strict
+// per-user ownership anchored to Firebase Authentication UIDs:
+//
+// Collection: users
+// Document ID: {userId} (must match Firebase Auth request.auth.uid)
+// Access: Owner-only read, create, update. No public read, no cross-user
+//         access, no client delete.
+// Fields:
+//   - name: string (required, 1-120 chars) - User full name
+//   - email: string (required, 3-254 chars, valid email format) - User email (PII)
+//   - phone: string (required, 0-30 chars) - User phone number (PII)
+//   - createdAt: timestamp (required, immutable after create, recent on create)
+//   - updatedAt: timestamp (required, recent on create and update)
+//
+// Subcollection: users/{userId}/addresses
+// Document ID: {addressId}
+// Access: Owner-only read, create, update, delete. Requires parent user doc
+//         to exist on create/update.
+// Fields:
+//   - label: string (required, 1-60 chars) - Address label (e.g., Home, Work)
+//   - street: string (required, 1-200 chars) - Street address (PII)
+//   - apt: string (optional, 0-80 chars) - Apartment or suite
+//   - city: string (required, 1-100 chars) - City
+//   - state: string (required, 1-50 chars) - State
+//   - zipCode: string (required, 1-20 chars) - Postal / ZIP code
+//   - isDefault: bool (required) - Whether this is the default saved address
+//   - createdAt: timestamp (required, immutable after create, recent on create)
+//   - updatedAt: timestamp (required, recent on create and update)
+//
+// Subcollection: users/{userId}/orders
+// Document ID: {orderId}
+// Access: Owner-only read and create (append-only from client). No client
+//         update or delete. Requires parent user doc to exist on create.
+// Fields:
+//   - reference: string (required, 1-40 chars) - Order reference code
+//   - status: string (required, must be 'Preparing' on client create;
+//             allowed enum: 'Preparing', 'Ready for Pickup', 'Completed')
+//   - items: list (required, size 1-50) - Order line items
+//       Each element: map with keys ['id', 'name', 'quantity', 'price']
+//       - id: string (1-100 chars)
+//       - name: string (1-160 chars)
+//       - quantity: int (1-100)
+//       - price: int or float (> 0 and <= 1000)
+//       Note: Firestore Rules CEL cannot iterate arbitrary-length lists, so
+//       structural validation is enforced on list bounds plus first/last items;
+//       authoritative pricing and line-item checks should run server-side.
+//   - total: int or float (required, > 0 and <= 10000) - Order total amount
+//   - notes: string (optional, 0-500 chars) - Special pickup instructions
+//   - createdAt: timestamp (required, recent on create)
+//
+// All other collections and nested subcollections are denied by default.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target userId path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify optional uid field (if present) matches the authenticated user on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure optional uid field (if present) is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Verify parent user profile document exists (or is created in the same batch)
+    function userDocExists(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Validate all required fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Enforce strict schema: reject any extraneous/undefined fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified immutable fields were not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate required string field type and length bounds
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional string field (absent, or string within length bounds)
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+          request.resource.data[field].size() >= minLen &&
+          request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate numeric value (int or float) within (minExclusive, maxInclusive]
+    function isValidPositiveAmount(value, maxVal) {
+      return (value is int || value is float) &&
+        value > 0 &&
+        value <= maxVal;
+    }
+
+    // Validate that a timestamp is recent (within the last 5 minutes and not in the future)
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // ===============================================================
+    // Domain Validators (MUST be called in both create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['name', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        hasRequiredFields(['name', 'email', 'phone', 'createdAt', 'updatedAt']) &&
+        validStringLength('name', 1, 120) &&
+        validStringLength('email', 3, 254) &&
+        isValidEmail(data.email) &&
+        validStringLength('phone', 0, 30) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAddress(data) {
+      return hasOnlyAllowedFields([
+          'label', 'street', 'apt', 'city', 'state',
+          'zipCode', 'isDefault', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'label', 'street', 'city', 'state',
+          'zipCode', 'isDefault', 'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('label', 1, 60) &&
+        validStringLength('street', 1, 200) &&
+        isValidOptionalString('apt', 0, 80) &&
+        validStringLength('city', 1, 100) &&
+        validStringLength('state', 1, 50) &&
+        validStringLength('zipCode', 1, 20) &&
+        data.isDefault is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(item) {
+      return item is map &&
+        item.keys().hasOnly(['id', 'name', 'quantity', 'price']) &&
+        item.keys().hasAll(['id', 'name', 'quantity', 'price']) &&
+        item.id is string && item.id.size() >= 1 && item.id.size() <= 100 &&
+        item.name is string && item.name.size() >= 1 && item.name.size() <= 160 &&
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 100 &&
+        isValidPositiveAmount(item.price, 1000);
+    }
+
+    function isValidOrder(data) {
+      return hasOnlyAllowedFields([
+          'reference', 'status', 'items', 'total', 'notes', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'reference', 'status', 'items', 'total', 'createdAt'
+        ]) &&
+        validStringLength('reference', 1, 40) &&
+        data.status is string &&
+        data.status in ['Preparing', 'Ready for Pickup', 'Completed'] &&
+        data.items is list &&
+        data.items.size() >= 1 &&
+        data.items.size() <= 50 &&
+        isValidOrderItem(data.items[0]) &&
+        isValidOrderItem(data.items[data.items.size() - 1]) &&
+        isValidPositiveAmount(data.total, 10000) &&
+        isValidOptionalString('notes', 0, 500) &&
+        data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profile documents (contains PII: name, email, phone)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        uidUnchanged() &&
+        isValidUser(request.resource.data) &&
+        isRecent(request.resource.data.createdAt) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow update: if isOwner(userId) &&
+        uidNotModified() &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isRecent(request.resource.data.updatedAt);
+
+      // Account deletion should be performed via trusted server-side flow
+      allow delete: if false;
+
+      // Saved user delivery/event addresses (contains PII)
+      match /addresses/{addressId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          userDocExists(userId) &&
+          isValidAddress(request.resource.data) &&
+          isRecent(request.resource.data.createdAt) &&
+          isRecent(request.resource.data.updatedAt);
+
+        allow update: if isOwner(userId) &&
+          userDocExists(userId) &&
+          isValidAddress(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          isRecent(request.resource.data.updatedAt);
+
+        allow delete: if isOwner(userId);
+      }
+
+      // User order history (append-only from client; status updates are server-only)
+      match /orders/{orderId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          userDocExists(userId) &&
+          isValidOrder(request.resource.data) &&
+          request.resource.data.status == 'Preparing' &&
+          isRecent(request.resource.data.createdAt);
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Default Deny Fallback
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

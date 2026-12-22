@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Taco Queen",
+        "supportEmail": "cgdiazv@gmail.com",
+        "authorizedRedirectUris": [
+          "https://taco-queen-htx.firebaseapp.com/__/auth/handler",
+          "https://tacosqueens.com/__/auth/handler",
+          "http://localhost:3000"
+        ]
+      }
+    }
+  }
+}

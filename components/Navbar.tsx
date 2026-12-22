@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 const NAV_LINKS = [
   { href: "/", label: "HOME" },
   { href: "/menu", label: "MENU" },
-  { href: "/#story", label: "MY TACO QUEEN" },
+  { href: "/account", label: "MY TACO QUEEN" },
   { href: "/#visit", label: "LOCATION" },
 ];
 
@@ -63,7 +63,7 @@ export default function Navbar() {
           </nav>
 
           <Link
-            href="/menu#order"
+            href="/menu"
             className="inline-flex items-center justify-center bg-queen-pink px-8 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
           >
             ORDER NOW
@@ -134,7 +134,7 @@ export default function Navbar() {
               );
             })}
             <Link
-              href="/menu#order"
+              href="/menu"
               onClick={() => setMobileOpen(false)}
               className="mt-3 w-full bg-queen-pink px-6 py-4 text-center font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
             >

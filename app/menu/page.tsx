@@ -6,17 +6,20 @@ export const metadata: Metadata = {
   title: "Full Menu",
   description:
     "Explore the complete Taco Queen menu by category — signature pink street tacos, quesabirria, burritos, quesadillas, tortas, elote, Pink Horchata, and homemade Mexican desserts.",
+  alternates: {
+    canonical: "/menu",
+  },
 };
 
 function MenuCatalogFallback() {
   return (
     <div className="space-y-8">
-      <div className="h-20 animate-pulse rounded-3xl bg-queen-blush" />
+      <div className="h-20 animate-pulse rounded-none bg-queen-blush" />
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: 6 }).map((_, index) => (
           <div
             key={index}
-            className="h-96 animate-pulse rounded-3xl bg-queen-blush/70"
+            className="h-96 animate-pulse rounded-none bg-queen-blush/70"
           />
         ))}
       </div>
@@ -34,10 +37,7 @@ export default function MenuPage() {
           className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-queen-pink/15 blur-3xl"
         />
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <span className="inline-block rounded-full bg-white px-4 py-1 text-xs font-bold uppercase tracking-wider text-queen-pink-dark shadow-xs">
-            Taco Queen Kitchen
-          </span>
-          <h1 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-queen-dark sm:text-5xl">
+          <h1 className="font-display text-4xl font-extrabold tracking-tight text-queen-dark sm:text-5xl">
             Our Full Menu
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-queen-muted sm:text-base">

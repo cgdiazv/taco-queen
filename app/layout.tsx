@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { Montserrat, Poppins } from "next/font/google";
+import { AuthProvider } from "@/components/AuthContext";
+import { CartProvider } from "@/components/CartContext";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
+import SideCart from "@/components/SideCart";
 import { siteConfig } from "@/data/site";
 import "./globals.css";
 
@@ -19,14 +22,15 @@ const poppins = Poppins({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL ?? siteConfig.url
-  ),
+  metadataBase: new URL(siteConfig.url),
   title: {
-    default: `${siteConfig.name} | Authentic Pink Street Tacos ${siteConfig.tagline}`,
+    default: `${siteConfig.name} | Authentic Tacos`,
     template: `%s | ${siteConfig.name}`,
   },
   description: siteConfig.description,
+  alternates: {
+    canonical: "/",
+  },
   keywords: [
     "Taco Queen",
     "Los Tacos Famous",
@@ -38,11 +42,12 @@ export const metadata: Metadata = {
     "catering",
   ],
   openGraph: {
-    title: `${siteConfig.name} | ${siteConfig.tagline}`,
-    description: siteConfig.description,
+    type: "website",
+    locale: "en_US",
     url: siteConfig.url,
     siteName: siteConfig.name,
-    type: "website",
+    title: siteConfig.name,
+    description: siteConfig.description,
     images: [
       {
         url: "/images/header01.webp",
@@ -61,9 +66,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${montserrat.variable} ${poppins.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-background text-foreground">
-        <Navbar />
-        <main className="flex-1">{children}</main>
-        <Footer />
+        <AuthProvider>
+          <CartProvider>
+            <Navbar />
+            <main className="flex-1">{children}</main>
+            <Footer />
+            <SideCart />
+          </CartProvider>
+        </AuthProvider>
       </body>
     </html>
   );
