@@ -24,7 +24,7 @@ import {
 import { formatPrice } from "@/data/menu";
 import { db } from "@/lib/firebase";
 
-const ADMIN_EMAIL = "info@tacosqueen.com";
+const ADMIN_EMAILS = new Set(["info@tacosqueen.com", "cgdiazv@gmail.com"]);
 
 type AdminSection = "orders" | "square";
 type StatusFilter = "All" | OrderStatus;
@@ -165,7 +165,7 @@ export default function AdminDashboard() {
   } | null>(null);
 
   const isMatchingAdminEmail = Boolean(
-    firebaseUser && firebaseUser.email?.toLowerCase() === ADMIN_EMAIL
+    firebaseUser?.email && ADMIN_EMAILS.has(firebaseUser.email.toLowerCase())
   );
   const isAdminUser = Boolean(isMatchingAdminEmail && firebaseUser?.emailVerified);
 

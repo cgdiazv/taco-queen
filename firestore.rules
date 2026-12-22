@@ -114,14 +114,14 @@ service cloud.firestore {
     }
 
     // Check if the authenticated user is an authorized admin via custom claim
-    // or verified bootstrap admin email (info@tacosqueen.com)
+    // or verified bootstrap admin email (info@tacosqueen.com, cgdiazv@gmail.com)
     function isAdmin() {
       return isAuthenticated() && (
         ('admin' in request.auth.token && request.auth.token.admin == true) ||
         ('email' in request.auth.token &&
           'email_verified' in request.auth.token &&
-          request.auth.token.email == 'info@tacosqueen.com' &&
-          request.auth.token.email_verified == true)
+          request.auth.token.email_verified == true &&
+          request.auth.token.email in ['info@tacosqueen.com', 'cgdiazv@gmail.com'])
       );
     }
 
