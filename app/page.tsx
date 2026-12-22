@@ -1,15 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import CateringModal from "@/components/CateringModal";
+import FeaturedMenuGrid from "@/components/FeaturedMenuGrid";
 import FoodBar from "@/components/FoodBar";
 import Hero from "@/components/Hero";
-import MenuCard from "@/components/MenuCard";
-import { getFeaturedMenuItems } from "@/data/menu";
 import { siteConfig } from "@/data/site";
 
 export default function HomePage() {
-  const featuredItems = getFeaturedMenuItems();
-
   return (
     <>
       <Hero />
@@ -37,11 +34,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {featuredItems.map((item) => (
-              <MenuCard key={item.id} item={item} />
-            ))}
-          </div>
+          <FeaturedMenuGrid />
         </div>
       </section>
 

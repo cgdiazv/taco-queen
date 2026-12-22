@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Montserrat, Poppins } from "next/font/google";
 import { AuthProvider } from "@/components/AuthContext";
 import { CartProvider } from "@/components/CartContext";
+import { ProductsProvider } from "@/components/ProductsContext";
 import SiteChrome from "@/components/SiteChrome";
 import { siteConfig } from "@/data/site";
 import "./globals.css";
@@ -65,9 +66,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <AuthProvider>
-          <CartProvider>
-            <SiteChrome>{children}</SiteChrome>
-          </CartProvider>
+          <ProductsProvider>
+            <CartProvider>
+              <SiteChrome>{children}</SiteChrome>
+            </CartProvider>
+          </ProductsProvider>
         </AuthProvider>
       </body>
     </html>

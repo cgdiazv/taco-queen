@@ -19,6 +19,7 @@ export interface MenuItemOption {
 
 export interface MenuItem {
   id: string;
+  sku: string;
   name: string;
   category: MenuCategoryId;
   price: number;
@@ -72,6 +73,7 @@ export const MENU_ITEMS: MenuItem[] = [
   // TACOS
   {
     id: "3-tacos",
+    sku: "TQ-TAC-001",
     name: "3 Tacos",
     category: "tacos",
     price: 10.0,
@@ -93,6 +95,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "4-mini-birria",
+    sku: "TQ-TAC-002",
     name: "4 Mini Birria",
     category: "tacos",
     price: 15.0,
@@ -106,6 +109,7 @@ export const MENU_ITEMS: MenuItem[] = [
   // TORTAS, BURRITOS, QUESADILLAS, BURGERS & SANDWICHES
   {
     id: "tortas",
+    sku: "TQ-CMB-001",
     name: "Tortas",
     category: "combos",
     price: 11.0,
@@ -126,6 +130,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "burritos",
+    sku: "TQ-CMB-002",
     name: "Burritos",
     category: "combos",
     price: 11.0,
@@ -147,6 +152,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "quesadillas",
+    sku: "TQ-CMB-003",
     name: "Quesadillas",
     category: "combos",
     price: 11.0,
@@ -167,6 +173,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "beef-burger",
+    sku: "TQ-CMB-004",
     name: "Beef Burger",
     category: "combos",
     price: 10.0,
@@ -176,6 +183,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "grilled-chicken-sandwich",
+    sku: "TQ-CMB-005",
     name: "Grilled Chicken Sandwich",
     category: "combos",
     price: 10.0,
@@ -187,6 +195,7 @@ export const MENU_ITEMS: MenuItem[] = [
   // ANTOJITOS & SIDES
   {
     id: "sopes",
+    sku: "TQ-SID-001",
     name: "Sopes",
     category: "sides",
     price: 9.0,
@@ -197,6 +206,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "french-fries",
+    sku: "TQ-SID-002",
     name: "French Fries",
     category: "sides",
     price: 5.0,
@@ -206,6 +216,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "corn-in-a-cup",
+    sku: "TQ-SID-003",
     name: "Corn In A Cup",
     category: "sides",
     price: 5.0,
@@ -214,6 +225,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "corn-on-the-cob",
+    sku: "TQ-SID-004",
     name: "Corn On The Cob",
     category: "sides",
     price: 5.0,
@@ -225,6 +237,7 @@ export const MENU_ITEMS: MenuItem[] = [
   // DRINKS
   {
     id: "pink-drink",
+    sku: "TQ-DRK-001",
     name: "Pink Drink",
     category: "drinks",
     price: 5.0,
@@ -236,6 +249,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "pink-lemonade",
+    sku: "TQ-DRK-002",
     name: "Pink Lemonade",
     category: "drinks",
     price: 5.0,
@@ -246,6 +260,7 @@ export const MENU_ITEMS: MenuItem[] = [
   // DESSERTS
   {
     id: "churro",
+    sku: "TQ-DES-001",
     name: "Churro",
     category: "desserts",
     price: 5.0,
@@ -255,6 +270,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "tres-leches",
+    sku: "TQ-DES-002",
     name: "Tres Leches",
     category: "desserts",
     price: 5.0,
@@ -264,6 +280,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "chocoflan",
+    sku: "TQ-DES-003",
     name: "Chocoflan",
     category: "desserts",
     price: 5.0,
@@ -273,6 +290,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     id: "arroz-con-leche",
+    sku: "TQ-DES-004",
     name: "Arroz con Leche",
     category: "desserts",
     price: 5.0,

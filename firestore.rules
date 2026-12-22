@@ -98,6 +98,32 @@ rules_version = '2';
 //   - acceptOnlinePayments: bool (required) - Accept online card payments via Square
 //   - updatedAt: timestamp (required, recent on create and update)
 //
+// Collection: products
+// Document ID: {productId} (must match document's id field)
+// Access: Public read (menu catalog, no PII); Admin-only create, update, and
+//         delete (delete resets a customized override back to default catalog).
+// Fields:
+//   - id: string (required, 1-100 chars, must match {productId}) - Product ID
+//   - sku: string (required, 1-40 chars) - Product SKU
+//   - name: string (required, 1-160 chars) - Display product name
+//   - category: string (required, 'tacos' | 'combos' | 'sides' | 'drinks' | 'desserts')
+//   - price: int or float (required, > 0 and <= 1000) - Base price
+//   - description: string (required, 0-600 chars) - Product description
+//   - image: string (required, 1-300 chars) - Product image path or URL
+//   - badge: string (optional, 0-60 chars) - Highlight badge text
+//   - featured: bool (optional) - Featured item flag
+//   - spicy: bool (optional) - Spicy item flag
+//   - popular: bool (optional) - Popular item flag
+//   - optionGroupLabel: string (optional, 0-60 chars) - Option group heading
+//   - options: list (optional, size 0-25) - Selectable product options
+//       Each element: map with keys ['label', 'price']
+//       - label: string (1-80 chars)
+//       - price: int or float (> 0 and <= 1000)
+//       Note: Firestore Rules CEL cannot iterate arbitrary-length lists, so
+//       structural validation is enforced on list bounds plus first/last items
+//       when non-empty.
+//   - updatedAt: timestamp (required, recent on create and update)
+//
 // All other collections and nested subcollections are denied by default.
 // ===============================================================
 
@@ -342,6 +368,49 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidProductOption(opt) {
+      return opt is map &&
+        opt.keys().hasOnly(['label', 'price']) &&
+        opt.keys().hasAll(['label', 'price']) &&
+        opt.label is string && opt.label.size() >= 1 && opt.label.size() <= 80 &&
+        isValidPositiveAmount(opt.price, 1000);
+    }
+
+    function isValidProduct(data, productId) {
+      return hasOnlyAllowedFields([
+          'id', 'sku', 'name', 'category', 'price', 'description', 'image',
+          'badge', 'featured', 'spicy', 'popular', 'optionGroupLabel',
+          'options', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'sku', 'name', 'category', 'price', 'description', 'image',
+          'updatedAt'
+        ]) &&
+        validStringLength('id', 1, 100) &&
+        data.id == productId &&
+        validStringLength('sku', 1, 40) &&
+        validStringLength('name', 1, 160) &&
+        data.category is string &&
+        data.category in ['tacos', 'combos', 'sides', 'drinks', 'desserts'] &&
+        isValidPositiveAmount(data.price, 1000) &&
+        validStringLength('description', 0, 600) &&
+        validStringLength('image', 1, 300) &&
+        isValidOptionalString('badge', 0, 60) &&
+        (!('featured' in data) || data.featured is bool) &&
+        (!('spicy' in data) || data.spicy is bool) &&
+        (!('popular' in data) || data.popular is bool) &&
+        isValidOptionalString('optionGroupLabel', 0, 60) &&
+        (!('options' in data) || (
+          data.options is list &&
+          data.options.size() <= 25 &&
+          (data.options.size() == 0 || (
+            isValidProductOption(data.options[0]) &&
+            isValidProductOption(data.options[data.options.size() - 1])
+          ))
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -442,6 +511,17 @@ service cloud.firestore {
         isRecent(request.resource.data.updatedAt);
 
       allow delete: if false;
+    }
+
+    // Public menu product catalog overrides (no PII; admin-managed)
+    match /products/{productId} {
+      allow read: if true;
+
+      allow create, update: if isAdmin() &&
+        isValidProduct(request.resource.data, productId) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow delete: if isAdmin();
     }
 
     // ===============================================================

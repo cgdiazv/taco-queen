@@ -15,19 +15,27 @@ import {
   updateDoc,
   type Timestamp,
 } from "firebase/firestore";
+import AdminMediaLibrary from "@/components/AdminMediaLibrary";
 import {
   formatFirebaseError,
   useAuth,
   type OrderLineItem,
   type OrderStatus,
 } from "@/components/AuthContext";
-import { formatPrice } from "@/data/menu";
+import { useProducts } from "@/components/ProductsContext";
+import {
+  formatPrice,
+  MENU_CATEGORIES,
+  type MenuCategoryId,
+  type MenuItem,
+} from "@/data/menu";
 import { db } from "@/lib/firebase";
 
 const ADMIN_EMAILS = new Set(["info@tacosqueen.com", "cgdiazv@gmail.com"]);
 
-type AdminSection = "orders" | "square";
+type AdminSection = "orders" | "products" | "media" | "square";
 type StatusFilter = "All" | OrderStatus;
+type ProductCategoryFilter = "all" | MenuCategoryId;
 
 interface AdminOrder {
   id: string;
@@ -120,6 +128,24 @@ function getStatusClasses(status: OrderStatus): string {
   }
 }
 
+function formatItemPriceDisplay(item: MenuItem): string {
+  if (!item.options || item.options.length === 0) {
+    return formatPrice(item.price);
+  }
+  const prices = item.options.map((o) => o.price);
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  return min === max
+    ? formatPrice(min)
+    : `${formatPrice(min)} – ${formatPrice(max)}`;
+}
+
+function getCategoryName(categoryId: MenuCategoryId): string {
+  return (
+    MENU_CATEGORIES.find((cat) => cat.id === categoryId)?.name ?? categoryId
+  );
+}
+
 function getInitialSquareCallback(): {
   section: AdminSection;
   feedback: { type: "success" | "error"; message: string } | null;
@@ -129,8 +155,15 @@ function getInitialSquareCallback(): {
     return { section: "orders", feedback: null, connectedSettings: null };
   }
   const params = new URLSearchParams(window.location.search);
+  const rawSection = params.get("section");
   const section: AdminSection =
-    params.get("section") === "square" ? "square" : "orders";
+    rawSection === "square"
+      ? "square"
+      : rawSection === "products"
+        ? "products"
+        : rawSection === "media"
+          ? "media"
+          : "orders";
   const squareResult = params.get("square");
 
   if (squareResult === "connected") {
@@ -173,6 +206,7 @@ function getInitialSquareCallback(): {
 }
 
 export default function AdminDashboard() {
+  const { products } = useProducts();
   const {
     firebaseUser,
     profile,
@@ -203,6 +237,12 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  // Products Table State
+  const [productCategoryFilter, setProductCategoryFilter] =
+    useState<ProductCategoryFilter>("all");
+  const [productSearchQuery, setProductSearchQuery] = useState("");
+  const [mediaCount, setMediaCount] = useState<number | null>(null);
 
   // Square Integration State
   const [squareSettings, setSquareSettings] = useState<SquareSettings>(
@@ -391,6 +431,21 @@ export default function AdminDashboard() {
       return matchesStatus && matchesQuery;
     });
   }, [orders, statusFilter, searchQuery]);
+
+  const filteredProducts = useMemo(() => {
+    const q = productSearchQuery.trim().toLowerCase();
+    return products.filter((item) => {
+      const matchesCat =
+        productCategoryFilter === "all" ||
+        item.category === productCategoryFilter;
+      const matchesQuery =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.sku.toLowerCase().includes(q) ||
+        getCategoryName(item.category).toLowerCase().includes(q);
+      return matchesCat && matchesQuery;
+    });
+  }, [products, productCategoryFilter, productSearchQuery]);
 
   const stats = useMemo(() => {
     const preparing = orders.filter((o) => o.status === "Preparing").length;
@@ -832,6 +887,86 @@ export default function AdminDashboard() {
         <button
           type="button"
           onClick={() => {
+            setActiveSection("products");
+            setSidebarOpen(false);
+          }}
+          className={`flex w-full items-center justify-between px-6 py-4 text-left font-display text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeSection === "products"
+              ? "bg-queen-pink text-white"
+              : "text-white/80 hover:bg-white/10 hover:text-white"
+          }`}
+        >
+          <span className="inline-flex items-center gap-3">
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            Products
+          </span>
+          <span
+            className={`px-2 py-0.5 text-[11px] font-bold ${
+              activeSection === "products"
+                ? "bg-white/20 text-white"
+                : "bg-white/10 text-queen-rose"
+            }`}
+          >
+            {products.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSection("media");
+            setSidebarOpen(false);
+          }}
+          className={`flex w-full items-center justify-between px-6 py-4 text-left font-display text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeSection === "media"
+              ? "bg-queen-pink text-white"
+              : "text-white/80 hover:bg-white/10 hover:text-white"
+          }`}
+        >
+          <span className="inline-flex items-center gap-3">
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect width="18" height="18" x="3" y="3" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+            </svg>
+            Media
+          </span>
+          {mediaCount !== null && (
+            <span
+              className={`px-2 py-0.5 text-[11px] font-bold ${
+                activeSection === "media"
+                  ? "bg-white/20 text-white"
+                  : "bg-white/10 text-queen-rose"
+              }`}
+            >
+              {mediaCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             setActiveSection("square");
             setSidebarOpen(false);
           }}
@@ -926,7 +1061,13 @@ export default function AdminDashboard() {
               </svg>
             </button>
             <h1 className="font-display text-xl font-extrabold tracking-tight text-queen-dark sm:text-2xl">
-              {activeSection === "orders" ? "Orders" : "Square Connection"}
+              {activeSection === "orders"
+                ? "Orders"
+                : activeSection === "products"
+                  ? "Products"
+                  : activeSection === "media"
+                    ? "Media"
+                    : "Square Connection"}
             </h1>
           </div>
 
@@ -1221,6 +1362,148 @@ export default function AdminDashboard() {
                 )}
               </div>
             </div>
+          )}
+
+          {/* PRODUCTS TABLE SECTION */}
+          {activeSection === "products" && (
+            <div className="space-y-6">
+              {/* Category Filter & Search */}
+              <div className="flex flex-col gap-4 rounded-none border border-queen-rose/35 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setProductCategoryFilter("all")}
+                    className={`rounded-none px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+                      productCategoryFilter === "all"
+                        ? "bg-queen-pink text-white"
+                        : "bg-queen-blush/60 text-queen-dark hover:bg-queen-blush"
+                    }`}
+                  >
+                    All ({products.length})
+                  </button>
+                  {MENU_CATEGORIES.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => setProductCategoryFilter(category.id)}
+                      className={`rounded-none px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+                        productCategoryFilter === category.id
+                          ? "bg-queen-pink text-white"
+                          : "bg-queen-blush/60 text-queen-dark hover:bg-queen-blush"
+                      }`}
+                    >
+                      {category.name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="w-full sm:w-64">
+                  <label htmlFor="admin-product-search" className="sr-only">
+                    Search products
+                  </label>
+                  <input
+                    id="admin-product-search"
+                    type="search"
+                    value={productSearchQuery}
+                    onChange={(e) => setProductSearchQuery(e.target.value)}
+                    placeholder="Search name, SKU, category..."
+                    className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Products Table */}
+              <div className="overflow-x-auto rounded-none border border-queen-rose/35 bg-white">
+                {filteredProducts.length === 0 ? (
+                  <div className="px-6 py-16 text-center">
+                    <p className="font-display text-lg font-bold text-queen-dark">
+                      No products match your search
+                    </p>
+                  </div>
+                ) : (
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-queen-rose/35 bg-queen-blush/40 font-display text-xs font-bold uppercase tracking-wider text-queen-dark">
+                        <th className="w-20 px-5 py-4">Thumb</th>
+                        <th className="px-5 py-4">Name</th>
+                        <th className="px-5 py-4">SKU</th>
+                        <th className="px-5 py-4">Price</th>
+                        <th className="px-5 py-4">Category</th>
+                        <th className="w-24 px-5 py-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-queen-rose/25">
+                      {filteredProducts.map((product) => (
+                        <tr
+                          key={product.id}
+                          className="transition-colors hover:bg-queen-blush/20"
+                        >
+                          <td className="px-5 py-3">
+                            <div className="relative h-14 w-14 overflow-hidden border border-queen-rose/30 bg-queen-blush">
+                              <Image
+                                src={product.image}
+                                alt={product.name}
+                                fill
+                                sizes="56px"
+                                className="object-cover"
+                              />
+                            </div>
+                          </td>
+                          <td className="px-5 py-3">
+                            <p className="font-display font-bold text-queen-dark">
+                              {product.name}
+                            </p>
+                            {product.options && product.options.length > 0 && (
+                              <p className="mt-0.5 text-xs text-queen-muted">
+                                {product.options
+                                  .map((opt) => `${opt.label} ($${opt.price})`)
+                                  .join(" · ")}
+                              </p>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 font-mono text-xs font-semibold text-queen-muted">
+                            {product.sku}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 font-display font-extrabold text-queen-dark">
+                            {formatItemPriceDisplay(product)}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-queen-muted">
+                            {getCategoryName(product.category)}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-right">
+                            <Link
+                              href={`/admin/products/${product.id}`}
+                              aria-label={`Edit ${product.name}`}
+                              title={`Edit ${product.name}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-none border border-queen-rose/50 bg-white text-queen-dark transition-colors hover:border-queen-pink hover:bg-queen-pink hover:text-white"
+                            >
+                              <svg
+                                className="h-4 w-4"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                              </svg>
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* MEDIA LIBRARY SECTION */}
+          {activeSection === "media" && (
+            <AdminMediaLibrary onCountChange={setMediaCount} />
           )}
 
           {/* SQUARE CONNECTION SECTION */}

@@ -4,17 +4,15 @@ import { useMemo, useState } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import MenuCard from "@/components/MenuCard";
-import {
-  MENU_CATEGORIES,
-  MENU_ITEMS,
-  type MenuCategoryId,
-} from "@/data/menu";
+import { useProducts } from "@/components/ProductsContext";
+import { MENU_CATEGORIES, type MenuCategoryId } from "@/data/menu";
 
 type FilterValue = "all" | MenuCategoryId;
 
 const VALID_CATEGORIES = new Set<string>(MENU_CATEGORIES.map((c) => c.id));
 
 export default function MenuCatalog() {
+  const { products } = useProducts();
   const searchParams = useSearchParams();
   const initialParam = searchParams.get("category");
   const initialCategory: FilterValue =
@@ -28,7 +26,7 @@ export default function MenuCatalog() {
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return MENU_ITEMS.filter((item) => {
+    return products.filter((item) => {
       const matchesCategory =
         selectedCategory === "all" || item.category === selectedCategory;
       const matchesQuery =
@@ -37,7 +35,7 @@ export default function MenuCatalog() {
         item.description.toLowerCase().includes(query);
       return matchesCategory && matchesQuery;
     });
-  }, [selectedCategory, searchQuery]);
+  }, [products, selectedCategory, searchQuery]);
 
   const visibleCategories =
     selectedCategory === "all"
@@ -65,7 +63,7 @@ export default function MenuCatalog() {
                 : "bg-queen-blush text-queen-dark hover:bg-queen-rose/40"
             }`}
           >
-            All Items ({MENU_ITEMS.length})
+            All Items ({products.length})
           </button>
 
           {MENU_CATEGORIES.map((category) => {
