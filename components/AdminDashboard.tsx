@@ -126,6 +126,9 @@ interface AdminOrder {
   deliveryAddress?: string;
   paymentMethod: "counter" | "card";
   paymentMethodTitle?: string;
+  paymentStatus?: string;
+  receiptUrl?: string;
+  squarePaymentId?: string;
   shippingMethodTitle?: string;
   status: OrderStatus;
   items: OrderLineItem[];
@@ -450,6 +453,18 @@ export default function AdminDashboard() {
               paymentMethodTitle:
                 typeof d.paymentMethodTitle === "string" && d.paymentMethodTitle
                   ? d.paymentMethodTitle
+                  : undefined,
+              paymentStatus:
+                typeof d.paymentStatus === "string" && d.paymentStatus
+                  ? d.paymentStatus
+                  : undefined,
+              receiptUrl:
+                typeof d.receiptUrl === "string" && d.receiptUrl
+                  ? d.receiptUrl
+                  : undefined,
+              squarePaymentId:
+                typeof d.squarePaymentId === "string" && d.squarePaymentId
+                  ? d.squarePaymentId
                   : undefined,
               shippingMethodTitle:
                 typeof d.shippingMethodTitle === "string" &&
@@ -1824,7 +1839,25 @@ export default function AdminDashboard() {
                                           (order.paymentMethod === "card"
                                             ? "Online Card / Wallet"
                                             : "Pay at Pickup")}
+                                        {order.paymentStatus === "paid" && (
+                                          <span className="ml-2 inline-block border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold uppercase text-emerald-800">
+                                            Paid
+                                          </span>
+                                        )}
                                       </p>
+                                      {order.receiptUrl && (
+                                        <p className="text-queen-dark">
+                                          <strong>Square Receipt:</strong>{" "}
+                                          <a
+                                            href={order.receiptUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-queen-pink hover:underline"
+                                          >
+                                            View Receipt →
+                                          </a>
+                                        </p>
+                                      )}
                                       {order.shippingMethodTitle && (
                                         <p className="text-queen-dark">
                                           <strong>Shipping Method:</strong>{" "}

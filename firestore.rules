@@ -387,6 +387,8 @@ service cloud.firestore {
           'shippingFirstName', 'shippingLastName', 'shippingAddress',
           'shippingCity', 'shippingState', 'shippingPostcode', 'shippingCountry',
           'paymentMethodTitle', 'shippingMethodTitle', 'shippingAmount',
+          'paymentStatus', 'squareOrderId', 'squarePaymentId', 'receiptUrl',
+          'cardBrand', 'cardLast4',
           'cartDiscountAmount', 'cartDiscountAmountIncTax', 'refundAmount',
           'couponCode', 'discountAmount', 'discountAmountTax'
         ]) &&
@@ -443,6 +445,12 @@ service cloud.firestore {
         isValidOptionalString('shippingPostcode', 0, 30) &&
         isValidOptionalString('shippingCountry', 0, 20) &&
         isValidOptionalString('paymentMethodTitle', 0, 100) &&
+        (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['pending', 'paid', 'failed', 'refunded'])) &&
+        isValidOptionalString('squareOrderId', 0, 120) &&
+        isValidOptionalString('squarePaymentId', 0, 120) &&
+        isValidOptionalString('receiptUrl', 0, 500) &&
+        isValidOptionalString('cardBrand', 0, 40) &&
+        isValidOptionalString('cardLast4', 0, 10) &&
         isValidOptionalString('shippingMethodTitle', 0, 120) &&
         (!('shippingAmount' in data) || isValidNonNegativeAmount(data.shippingAmount, 1000)) &&
         (!('cartDiscountAmount' in data) || isValidNonNegativeAmount(data.cartDiscountAmount, 10000)) &&

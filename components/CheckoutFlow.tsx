@@ -1,10 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthContext";
 import { useCart, type CartEntry } from "@/components/CartContext";
+import SquareCardForm, {
+  type SquareCardFormHandle,
+} from "@/components/SquareCardForm";
 import { formatPrice } from "@/data/menu";
 import { siteConfig } from "@/data/site";
 
@@ -12,10 +15,20 @@ type TimingOption = "asap" | "scheduled";
 type PaymentMethod = "counter" | "card";
 type TipChoice = 0 | 10 | 15 | 20 | "custom";
 
+interface SquareCheckoutClientConfig {
+  loaded: boolean;
+  enabled: boolean;
+  applicationId: string;
+  locationId: string;
+  sdkUrl: string;
+}
+
 interface ConfirmedOrder {
   reference: string;
   timingLabel: string;
   paymentMethod: PaymentMethod;
+  paymentMethodTitle?: string;
+  receiptUrl?: string;
   customerName: string;
   customerPhone: string;
   items: CartEntry[];
@@ -77,6 +90,49 @@ export default function CheckoutFlow() {
   const [tipChoice, setTipChoice] = useState<TipChoice>(15);
   const [customTip, setCustomTip] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("counter");
+  const [squareConfig, setSquareConfig] = useState<SquareCheckoutClientConfig>({
+    loaded: false,
+    enabled: false,
+    applicationId: "",
+    locationId: "",
+    sdkUrl: "https://web.squarecdn.com/v1/square.js",
+  });
+  const squareCardRef = useRef<SquareCardFormHandle | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/square/checkout-config", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            enabled?: boolean;
+            applicationId?: string;
+            locationId?: string;
+            sdkUrl?: string;
+          } | null
+        ) => {
+          if (!active) return;
+          setSquareConfig({
+            loaded: true,
+            enabled: Boolean(
+              data?.enabled && data.applicationId && data.locationId
+            ),
+            applicationId: data?.applicationId || "",
+            locationId: data?.locationId || "",
+            sdkUrl: data?.sdkUrl || "https://web.squarecdn.com/v1/square.js",
+          });
+        }
+      )
+      .catch(() => {
+        if (!active) return;
+        setSquareConfig((prev) => ({ ...prev, loaded: true, enabled: false }));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Submission state
   const [submitting, setSubmitting] = useState(false);
@@ -102,9 +158,181 @@ export default function CheckoutFlow() {
 
   const grandTotal = Number((subtotal + tax + tip).toFixed(2));
 
+  async function submitSquarePayment(sourceId: string) {
+    if (entries.length === 0) return;
+
+    if (!effectiveName.trim() || effectiveName.trim().length < 2) {
+      setErrorMessage("Please enter your full name before paying.");
+      return;
+    }
+    if (!effectiveEmail.trim()) {
+      setErrorMessage("Please enter your email address for your receipt.");
+      return;
+    }
+    if (!effectivePhone.trim()) {
+      setErrorMessage("Please enter your phone number for pickup updates.");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMessage(null);
+
+    const timingLabel =
+      timing === "asap" ? "ASAP (15–20 mins)" : `Today at ${scheduledSlot}`;
+
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (firebaseUser) {
+        try {
+          const idToken = await firebaseUser.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        } catch {
+          // Proceed as guest order if token refresh fails
+        }
+      }
+
+      const response = await fetch("/api/square/pay", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          sourceId,
+          idempotencyKey: crypto.randomUUID(),
+          name: effectiveName.trim(),
+          email: effectiveEmail.trim(),
+          phone: effectivePhone.trim(),
+          userId: firebaseUser?.uid,
+          fulfillment: "pickup",
+          timing: timingLabel,
+          kitchenNotes: notes.trim() || undefined,
+          items: entries.map((entry) => ({
+            id: entry.key,
+            name: entry.displayName,
+            quantity: entry.quantity,
+            price: entry.unitPrice,
+          })),
+          tip,
+        }),
+      });
+
+      const raw = await response.text();
+      const data = raw
+        ? (JSON.parse(raw) as {
+            ok?: boolean;
+            reference?: string;
+            orderSaved?: boolean;
+            paymentMethodTitle?: string;
+            receiptUrl?: string;
+            subtotal?: number;
+            tax?: number;
+            tip?: number;
+            total?: number;
+            error?: string;
+          })
+        : {};
+
+      if (!response.ok || !data.ok || !data.reference) {
+        throw new Error(
+          data.error ||
+            "Your payment could not be completed. Please check your card and try again."
+        );
+      }
+
+      const finalSubtotal =
+        typeof data.subtotal === "number" ? data.subtotal : subtotal;
+      const finalTax = typeof data.tax === "number" ? data.tax : tax;
+      const finalTip = typeof data.tip === "number" ? data.tip : tip;
+      const finalTotal =
+        typeof data.total === "number" ? data.total : grandTotal;
+
+      try {
+        await recordOrder({
+          reference: data.reference,
+          customerName: effectiveName.trim(),
+          customerEmail: effectiveEmail.trim(),
+          customerPhone: effectivePhone.trim(),
+          fulfillment: "pickup",
+          timing: timingLabel,
+          paymentMethod: "card",
+          items: entries.map((entry) => ({
+            id: entry.key,
+            name: entry.displayName,
+            quantity: entry.quantity,
+            price: entry.unitPrice,
+          })),
+          subtotal: finalSubtotal,
+          tax: finalTax,
+          deliveryFee: 0,
+          tip: finalTip,
+          total: finalTotal,
+          notes: notes.trim() || undefined,
+          skipStoreOrderWrite: Boolean(data.orderSaved),
+        });
+      } catch (err) {
+        console.error("Failed to record order history in Firestore:", err);
+      }
+
+      setConfirmedOrder({
+        reference: data.reference,
+        timingLabel,
+        paymentMethod: "card",
+        paymentMethodTitle: data.paymentMethodTitle,
+        receiptUrl: data.receiptUrl,
+        customerName: effectiveName.trim(),
+        customerPhone: effectivePhone.trim(),
+        items: [...entries],
+        subtotal: finalSubtotal,
+        tax: finalTax,
+        tip: finalTip,
+        total: finalTotal,
+        notes: notes.trim() || undefined,
+      });
+
+      clearCart();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong processing your card payment."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handlePlaceOrder(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (entries.length === 0) return;
+
+    if (paymentMethod === "card") {
+      if (!squareConfig.enabled || !squareCardRef.current) {
+        setErrorMessage(
+          "Online card payments are currently unavailable. Please select Pay at Pickup."
+        );
+        return;
+      }
+
+      setSubmitting(true);
+      setErrorMessage(null);
+      try {
+        const { sourceId } = await squareCardRef.current.tokenizeCard({
+          amount: grandTotal.toFixed(2),
+          name: effectiveName.trim(),
+          email: effectiveEmail.trim(),
+          phone: effectivePhone.trim(),
+        });
+        await submitSquarePayment(sourceId);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "Please check your card details and try again."
+        );
+        setSubmitting(false);
+      }
+      return;
+    }
 
     setSubmitting(true);
     setErrorMessage(null);
@@ -273,8 +501,20 @@ export default function CheckoutFlow() {
               <p className="mt-1 text-queen-muted">
                 {confirmedOrder.paymentMethod === "counter"
                   ? "Pay at Pickup (Cash or Card)"
-                  : "Card / Digital Wallet"}
+                  : confirmedOrder.paymentMethodTitle
+                    ? `Paid Online · ${confirmedOrder.paymentMethodTitle}`
+                    : "Paid Online via Square"}
               </p>
+              {confirmedOrder.receiptUrl && (
+                <a
+                  href={confirmedOrder.receiptUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-block text-xs font-semibold text-queen-pink underline underline-offset-2 hover:text-queen-pink-dark"
+                >
+                  View Square Receipt →
+                </a>
+              )}
             </div>
           </div>
 
@@ -637,8 +877,14 @@ export default function CheckoutFlow() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod("card")}
-                  className={`rounded-none border p-4 text-left transition-colors ${
+                  disabled={squareConfig.loaded && !squareConfig.enabled}
+                  onClick={() => {
+                    if (squareConfig.enabled) {
+                      setErrorMessage(null);
+                      setPaymentMethod("card");
+                    }
+                  }}
+                  className={`rounded-none border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
                     paymentMethod === "card"
                       ? "border-queen-pink bg-queen-blush"
                       : "border-queen-rose/40 bg-white hover:border-queen-pink/60"
@@ -647,24 +893,44 @@ export default function CheckoutFlow() {
                   <p className="font-display text-sm font-bold uppercase tracking-wider text-queen-dark">
                     Pay Online (Card / Wallet)
                   </p>
-                  <div className="mt-2 flex items-center gap-1.5">
-                    {PAYMENT_BADGES.map((pm) => (
-                      <div
-                        key={pm.alt}
-                        className="flex h-6 w-11 items-center justify-center rounded-none border border-neutral-200 bg-white px-1.5"
-                      >
-                        <Image
-                          src={pm.src}
-                          alt={pm.alt}
-                          width={pm.width}
-                          height={pm.height}
-                          className="max-h-3.5 max-w-full object-contain"
-                        />
-                      </div>
-                    ))}
-                  </div>
+                  {squareConfig.loaded && !squareConfig.enabled ? (
+                    <p className="mt-1 text-xs text-queen-muted">
+                      Online card checkout is currently unavailable — please use
+                      Pay at Pickup
+                    </p>
+                  ) : (
+                    <div className="mt-2 flex items-center gap-1.5">
+                      {PAYMENT_BADGES.map((pm) => (
+                        <div
+                          key={pm.alt}
+                          className="flex h-6 w-11 items-center justify-center rounded-none border border-neutral-200 bg-white px-1.5"
+                        >
+                          <Image
+                            src={pm.src}
+                            alt={pm.alt}
+                            width={pm.width}
+                            height={pm.height}
+                            className="max-h-3.5 max-w-full object-contain"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </button>
               </div>
+
+              {paymentMethod === "card" && squareConfig.enabled && (
+                <SquareCardForm
+                  ref={squareCardRef}
+                  applicationId={squareConfig.applicationId}
+                  locationId={squareConfig.locationId}
+                  sdkUrl={squareConfig.sdkUrl}
+                  totalAmount={grandTotal}
+                  disabled={submitting}
+                  onWalletToken={(token) => void submitSquarePayment(token)}
+                  onWalletError={(msg) => setErrorMessage(msg)}
+                />
+              )}
             </div>
           </section>
         </div>
@@ -753,8 +1019,12 @@ export default function CheckoutFlow() {
               className="mt-6 w-full rounded-none bg-queen-pink px-6 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting
-                ? "Placing Order..."
-                : `Place Order · ${formatPrice(grandTotal)}`}
+                ? paymentMethod === "card"
+                  ? "Processing Payment..."
+                  : "Placing Order..."
+                : paymentMethod === "card"
+                  ? `Pay & Place Order · ${formatPrice(grandTotal)}`
+                  : `Place Order · ${formatPrice(grandTotal)}`}
             </button>
 
             <p className="mt-3 text-center text-xs text-queen-muted">

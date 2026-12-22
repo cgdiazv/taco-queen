@@ -261,6 +261,12 @@ export interface StoreOrderRestInput {
   deliveryAddress?: string;
   paymentMethod: "counter" | "card";
   paymentMethodTitle?: string;
+  paymentStatus?: "pending" | "paid" | "failed" | "refunded";
+  squareOrderId?: string;
+  squarePaymentId?: string;
+  receiptUrl?: string;
+  cardBrand?: string;
+  cardLast4?: string;
   shippingMethodTitle?: string;
   items: Array<{
     id: string;
@@ -300,6 +306,18 @@ export async function createFirestoreOrder(
           order.paymentMethodTitle ??
           (order.paymentMethod === "card" ? "Credit Card" : "Pay at Pickup")
         ).slice(0, 100),
+        ...(order.paymentStatus ? { paymentStatus: order.paymentStatus } : {}),
+        ...(order.squareOrderId
+          ? { squareOrderId: order.squareOrderId.slice(0, 120) }
+          : {}),
+        ...(order.squarePaymentId
+          ? { squarePaymentId: order.squarePaymentId.slice(0, 120) }
+          : {}),
+        ...(order.receiptUrl
+          ? { receiptUrl: order.receiptUrl.slice(0, 500) }
+          : {}),
+        ...(order.cardBrand ? { cardBrand: order.cardBrand.slice(0, 40) } : {}),
+        ...(order.cardLast4 ? { cardLast4: order.cardLast4.slice(0, 10) } : {}),
         shippingMethodTitle: (
           order.shippingMethodTitle ??
           (order.fulfillment === "pickup"
