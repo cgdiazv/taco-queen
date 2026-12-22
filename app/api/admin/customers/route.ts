@@ -7,7 +7,6 @@ import {
 } from "@/lib/customer-store";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 
-export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const ADMIN_EMAILS = new Set(["info@tacoqueens.com", "cgdiazv@gmail.com"]);
