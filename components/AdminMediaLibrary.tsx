@@ -56,7 +56,10 @@ export default function AdminMediaLibrary({
 
   const refreshMedia = useCallback(async () => {
     try {
-      const res = await fetch("/api/media");
+      const res = await fetch("/api/media", { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = (await res.json()) as { assets?: MediaAsset[] };
       const list = data.assets ?? [];
       setAssets(list);
@@ -68,8 +71,11 @@ export default function AdminMediaLibrary({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/media")
-      .then((res) => res.json())
+    fetch("/api/media", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data: { assets?: MediaAsset[] }) => {
         if (!active) return;
         const list = data.assets ?? [];

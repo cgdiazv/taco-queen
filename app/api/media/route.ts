@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { NextRequest } from "next/server";
+import { connection, type NextRequest } from "next/server";
 import { getAdminAuth } from "@/lib/firebase-admin";
 
 const ALLOWED_FOLDERS = ["products", "images", "slides", "logo", "icons"] as const;
@@ -139,8 +139,12 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
 }
 
 export async function GET() {
+  await connection();
   const assets = await listMediaAssets();
-  return Response.json({ assets });
+  return Response.json(
+    { assets },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function POST(request: NextRequest) {

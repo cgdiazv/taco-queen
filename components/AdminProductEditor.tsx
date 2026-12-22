@@ -84,10 +84,10 @@ function ProductEditorForm({
 
   useEffect(() => {
     let active = true;
-    fetch("/api/media")
-      .then((res) => res.json())
-      .then((data: { assets?: Array<{ url: string; folder: string }> }) => {
-        if (!active || !Array.isArray(data.assets)) return;
+    fetch("/api/media", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { assets?: Array<{ url: string; folder: string }> } | null) => {
+        if (!active || !data || !Array.isArray(data.assets)) return;
         const productUrls = data.assets
           .filter((a) => a.folder === "products")
           .map((a) => a.url);
