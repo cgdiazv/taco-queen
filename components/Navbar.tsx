@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useCart } from "@/components/CartContext";
 
 const NAV_LINKS = [
   { href: "/", label: "HOME" },
@@ -14,6 +15,7 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const pathname = usePathname();
+  const { totalItems, openCart } = useCart();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -93,8 +95,40 @@ export default function Navbar() {
             </div>
           </Link>
 
-          {/* Right Spacer on Mobile to keep Logo Centered */}
-          <div aria-hidden="true" className="h-11 w-11 shrink-0 md:hidden" />
+          {/* Mobile Cart Icon Button (Right End) */}
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              openCart();
+            }}
+            aria-label={
+              totalItems > 0
+                ? `Open cart with ${totalItems} ${totalItems === 1 ? "item" : "items"}`
+                : "Open cart"
+            }
+            className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center text-queen-pink transition-colors hover:text-queen-pink-dark md:hidden"
+          >
+            <svg
+              className="h-6 w-6"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            {totalItems > 0 && (
+              <span className="absolute right-0.5 top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-queen-dark px-1 font-display text-[10px] font-bold leading-none text-white">
+                {totalItems > 99 ? "99+" : totalItems}
+              </span>
+            )}
+          </button>
 
           {/* Desktop Nav Links + Rectangular Pink CTA */}
           <div className="hidden items-center gap-7 md:flex lg:gap-9">
