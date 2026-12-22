@@ -7,7 +7,6 @@ import {
   type MediaAsset,
   type MediaFolder,
 } from "@/data/media-manifest";
-import { getAdminAuth } from "@/lib/firebase-admin";
 
 export type { MediaAsset };
 
@@ -45,21 +44,68 @@ async function verifyAdminRequest(
     return { ok: false, status: 401, error: "Authentication required." };
   }
 
-  const adminAuth = getAdminAuth();
-  if (!adminAuth) {
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim();
+  if (!apiKey) {
     return {
       ok: false,
       status: 503,
-      error: "Firebase Admin SDK is not configured on the server.",
+      error: "Firebase Web API key is not configured on the server.",
     };
   }
 
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = decoded.email?.toLowerCase() ?? "";
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: token }),
+        cache: "no-store",
+      }
+    );
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: 401,
+        error: "Invalid or expired admin session. Please sign in again.",
+      };
+    }
+
+    const data = (await res.json()) as {
+      users?: Array<{
+        email?: string;
+        emailVerified?: boolean;
+        customAttributes?: string;
+      }>;
+    };
+
+    const user = data.users?.[0];
+    if (!user) {
+      return {
+        ok: false,
+        status: 401,
+        error: "Invalid or expired admin session. Please sign in again.",
+      };
+    }
+
+    const email = user.email?.toLowerCase() ?? "";
+    let hasAdminClaim = false;
+    if (user.customAttributes) {
+      try {
+        const claims = JSON.parse(user.customAttributes) as Record<
+          string,
+          unknown
+        >;
+        hasAdminClaim = claims.admin === true;
+      } catch {
+        hasAdminClaim = false;
+      }
+    }
+
     const isAdmin =
-      decoded.admin === true ||
-      (ADMIN_EMAILS.has(email) && decoded.email_verified === true);
+      hasAdminClaim ||
+      (ADMIN_EMAILS.has(email) && user.emailVerified === true);
 
     if (!isAdmin) {
       return { ok: false, status: 403, error: "Admin permission required." };
@@ -70,7 +116,7 @@ async function verifyAdminRequest(
     return {
       ok: false,
       status: 401,
-      error: "Invalid or expired admin session. Please sign in again.",
+      error: "Could not verify admin session. Please sign in again.",
     };
   }
 }
