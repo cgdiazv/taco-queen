@@ -1,5 +1,6 @@
 import { MENU_CATEGORIES, MENU_ITEMS } from "@/data/menu";
 import { siteConfig } from "@/data/site";
+import { upsertCustomerFromOrder } from "@/lib/customer-store";
 import { createFirestoreOrder } from "@/lib/firestore-rest";
 import { sendCateringEmails, sendOrderEmails } from "@/lib/order-email";
 
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
     const timing = payload.timing?.trim() || "ASAP (15–20 mins)";
     const paymentMethod = payload.paymentMethod === "card" ? "card" : "counter";
 
-    const [orderSaved, emailResults] = await Promise.all([
+    const [orderSaved, customerResult, emailResults] = await Promise.all([
       customerEmail
         ? createFirestoreOrder(
             {
@@ -146,6 +147,13 @@ export async function POST(request: Request) {
             bearerToken
           )
         : Promise.resolve(false),
+      upsertCustomerFromOrder({
+        name,
+        email: customerEmail,
+        phone,
+        userId: payload.userId?.trim() || "",
+        orderTotal: total,
+      }),
       sendOrderEmails({
         reference,
         customerName: name,
@@ -171,6 +179,8 @@ export async function POST(request: Request) {
         ok: true,
         reference,
         orderSaved,
+        customerSynced: Boolean(customerResult.customerId),
+        squareCustomerSynced: Boolean(customerResult.squareCustomerId),
         emailSent: emailResults.admin.sent,
         customerEmailSent: emailResults.customer.sent,
         message: `Thank you, ${name}! Pickup request ${reference} has been received. We'll reach out to ${phone} when your food is hot and ready.`,

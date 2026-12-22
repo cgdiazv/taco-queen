@@ -86,6 +86,26 @@ rules_version = '2';
 //   - userId: string (optional, 0-128 chars, immutable; must match request.auth.uid
 //             when authenticated & non-empty, or be absent/empty when unauthenticated)
 //
+// Collection: customers
+// Document ID: {customerId}
+// Access: Admin-only read; all writes happen server-side via Firebase Admin SDK
+//         (checkout order upsert & Square POS Customer Directory sync) so
+//         unauthenticated clients cannot read or modify customer PII.
+// Fields:
+//   - name: string - Customer full name
+//   - email: string - Normalized lowercase email (PII)
+//   - phone: string - Display phone number (PII)
+//   - phoneNormalized: string - Normalized E.164 phone for matching (PII)
+//   - userId: string - Optional Firebase Auth UID if registered
+//   - squareCustomerId: string - Optional Square Customer Directory ID
+//   - source: string - 'website' | 'square_pos' | 'both'
+//   - orderCount: int - Number of website orders placed
+//   - totalSpent: number - Cumulative spend across non-cancelled website orders
+//   - notes: string - Optional admin / Square notes
+//   - lastOrderAt: timestamp | null - Timestamp of most recent website order
+//   - createdAt: timestamp - Record creation timestamp
+//   - updatedAt: timestamp - Last update timestamp
+//
 // Document: settings/square
 // Access: Admin-only read, create, update. No delete. NO secret tokens stored here.
 // Fields:
@@ -553,6 +573,13 @@ service cloud.firestore {
         isRecent(request.resource.data.updatedAt);
 
       allow delete: if false;
+    }
+
+    // Unified customer directory (website guests, registered accounts, and Square POS customers)
+    // Contains PII: Admin-only read; server-only writes via Firebase Admin SDK.
+    match /customers/{customerId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     // Admin Square POS/Payments configuration (non-secret metadata only)
