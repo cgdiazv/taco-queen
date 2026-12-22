@@ -183,16 +183,16 @@ export default function RefundsAndReturnsPage() {
             </div>
           </div>
 
-          <div className="mt-6 flex flex-wrap gap-3">
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <a
               href={`mailto:${siteConfig.email}?subject=Taco%20Queen%20Order%20Support`}
-              className="inline-flex items-center justify-center rounded-none bg-queen-pink px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-queen-pink-dark"
+              className="inline-flex w-full items-center justify-center rounded-none bg-queen-pink px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
             >
               Email Support
             </a>
             <Link
               href="/menu"
-              className="inline-flex items-center justify-center rounded-none border border-white/30 bg-transparent px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:border-white hover:bg-white hover:text-queen-dark"
+              className="inline-flex w-full items-center justify-center rounded-none border border-white/30 bg-transparent px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:border-white hover:bg-white hover:text-queen-dark sm:w-auto"
             >
               Back to Menu
             </Link>

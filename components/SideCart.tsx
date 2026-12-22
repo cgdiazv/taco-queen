@@ -99,14 +99,14 @@ export default function SideCart() {
                 type="button"
                 onClick={closeCart}
                 aria-label="Close side cart"
-                className="flex h-10 w-10 items-center justify-center rounded-none border border-neutral-300 text-queen-dark transition-colors hover:border-queen-pink hover:bg-queen-pink hover:text-white"
+                className="flex h-10 w-10 items-center justify-center text-queen-dark transition-colors hover:text-queen-pink"
               >
                 <svg
-                  className="h-5 w-5"
+                  className="h-6 w-6"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth={2}
+                  strokeWidth={2.25}
                   strokeLinecap="round"
                 >
                   <path d="M18 6L6 18M6 6l12 12" />

@@ -142,7 +142,7 @@ function EditAccountPanel({ profile }: { profile: UserProfile }) {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-none bg-queen-pink px-8 py-3.5 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-none bg-queen-pink px-8 py-3.5 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
           >
             {saving ? "Saving..." : "Save Changes"}
           </button>
@@ -725,7 +725,7 @@ export default function AccountPortal() {
                 </div>
                 <Link
                   href="/menu"
-                  className="rounded-none bg-queen-pink px-5 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
+                  className="w-full rounded-none bg-queen-pink px-5 py-3 text-center font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
                 >
                   Order Now
                 </Link>
@@ -742,7 +742,7 @@ export default function AccountPortal() {
                   </p>
                   <Link
                     href="/menu"
-                    className="mt-5 inline-flex rounded-none bg-queen-pink px-6 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
+                    className="mt-5 inline-flex w-full justify-center rounded-none bg-queen-pink px-6 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
                   >
                     Explore Menu
                   </Link>
@@ -799,7 +799,7 @@ export default function AccountPortal() {
                         <button
                           type="button"
                           onClick={() => handleReorder(order)}
-                          className="rounded-none border border-queen-pink px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-queen-pink-dark transition-colors hover:bg-queen-pink hover:text-white"
+                          className="w-full rounded-none border border-queen-pink px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-queen-pink-dark transition-colors hover:bg-queen-pink hover:text-white sm:w-auto"
                         >
                           Reorder Items
                         </button>
@@ -830,7 +830,7 @@ export default function AccountPortal() {
                     setAddrError(null);
                     setShowAddressForm((prev) => !prev);
                   }}
-                  className="rounded-none bg-queen-pink px-5 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
+                  className="w-full rounded-none bg-queen-pink px-5 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
                 >
                   {showAddressForm ? "Cancel" : "+ Add Address"}
                 </button>
@@ -950,7 +950,7 @@ export default function AccountPortal() {
                   <button
                     type="submit"
                     disabled={addrBusy}
-                    className="rounded-none bg-queen-pink px-6 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-none bg-queen-pink px-6 py-3 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                   >
                     {addrBusy ? "Saving..." : "Save Address"}
                   </button>

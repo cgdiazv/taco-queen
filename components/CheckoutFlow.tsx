@@ -317,10 +317,10 @@ export default function CheckoutFlow() {
             </div>
           </div>
 
-          <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
             <Link
               href="/account"
-              className="rounded-none bg-queen-pink px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
+              className="w-full rounded-none bg-queen-pink px-7 py-3.5 text-center font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
             >
               View Recent Orders
             </Link>
@@ -328,13 +328,13 @@ export default function CheckoutFlow() {
               href={siteConfig.mapUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-none border border-queen-dark/20 bg-white px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink"
+              className="w-full rounded-none border border-queen-dark/20 bg-white px-7 py-3.5 text-center font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink sm:w-auto"
             >
               Get Directions
             </a>
             <Link
               href="/menu"
-              className="rounded-none border border-queen-dark/20 bg-white px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink"
+              className="w-full rounded-none border border-queen-dark/20 bg-white px-7 py-3.5 text-center font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink sm:w-auto"
             >
               Back to Menu
             </Link>
@@ -358,7 +358,7 @@ export default function CheckoutFlow() {
           </p>
           <Link
             href="/menu"
-            className="mt-6 inline-flex items-center justify-center rounded-none bg-queen-pink px-8 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark"
+            className="mt-6 inline-flex w-full items-center justify-center rounded-none bg-queen-pink px-8 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark sm:w-auto"
           >
             Browse Full Menu
           </Link>
