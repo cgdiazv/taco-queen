@@ -170,11 +170,11 @@ export default function CheckoutFlow() {
           email: effectiveEmail,
           phone: effectivePhone,
           notes: combinedNotes,
-          items: entries.map(({ item, quantity }) => ({
-            id: item.id,
-            name: item.name,
-            quantity,
-            price: item.price,
+          items: entries.map((entry) => ({
+            id: entry.key,
+            name: entry.displayName,
+            quantity: entry.quantity,
+            price: entry.unitPrice,
           })),
           total: grandTotal,
         }),
@@ -192,12 +192,23 @@ export default function CheckoutFlow() {
       try {
         await recordOrder({
           reference,
-          items: entries.map(({ item, quantity }) => ({
-            id: item.id,
-            name: item.name,
-            quantity,
-            price: item.price,
+          customerName: effectiveName,
+          customerEmail: effectiveEmail,
+          customerPhone: effectivePhone,
+          fulfillment,
+          timing: timingLabel,
+          deliveryAddress: deliveryAddressText,
+          paymentMethod,
+          items: entries.map((entry) => ({
+            id: entry.key,
+            name: entry.displayName,
+            quantity: entry.quantity,
+            price: entry.unitPrice,
           })),
+          subtotal,
+          tax,
+          deliveryFee,
+          tip,
           total: grandTotal,
           notes: combinedNotes,
         });
@@ -298,16 +309,16 @@ export default function CheckoutFlow() {
           </div>
 
           <ul className="mt-6 space-y-2.5 text-sm">
-            {confirmedOrder.items.map(({ item, quantity }) => (
+            {confirmedOrder.items.map((entry) => (
               <li
-                key={item.id}
+                key={entry.key}
                 className="flex items-center justify-between text-queen-dark"
               >
                 <span>
-                  {quantity} × {item.name}
+                  {entry.quantity} × {entry.displayName}
                 </span>
                 <span className="font-semibold">
-                  {formatPrice(item.price * quantity)}
+                  {formatPrice(entry.unitPrice * entry.quantity)}
                 </span>
               </li>
             ))}
@@ -828,13 +839,6 @@ export default function CheckoutFlow() {
                   </div>
                 </button>
               </div>
-              {paymentMethod === "card" && (
-                <p className="mt-3 border border-queen-rose/40 bg-queen-blush/35 px-4 py-3 text-xs text-queen-muted">
-                  Online card processing is ready to connect to Stripe or Square
-                  — placing your order now reserves your ticket without charging
-                  your card yet.
-                </p>
-              )}
             </div>
           </section>
         </div>
@@ -847,12 +851,12 @@ export default function CheckoutFlow() {
             </h2>
 
             <ul className="mt-5 divide-y divide-queen-rose/25">
-              {entries.map(({ item, quantity }) => (
-                <li key={item.id} className="flex items-center gap-3 py-3.5">
+              {entries.map((entry) => (
+                <li key={entry.key} className="flex items-center gap-3 py-3.5">
                   <div className="relative h-14 w-14 shrink-0 overflow-hidden bg-queen-blush">
                     <Image
-                      src={item.image}
-                      alt={item.name}
+                      src={entry.item.image}
+                      alt={entry.displayName}
                       fill
                       sizes="56px"
                       className="object-cover"
@@ -860,24 +864,29 @@ export default function CheckoutFlow() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-display text-sm font-bold text-queen-dark">
-                      {item.name}
+                      {entry.item.name}
                     </p>
+                    {entry.selectedOption && (
+                      <p className="text-xs font-semibold text-queen-pink-dark">
+                        Meat: {entry.selectedOption.label}
+                      </p>
+                    )}
                     <div className="mt-1 flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item.id, -1)}
-                        aria-label={`Remove one ${item.name}`}
+                        onClick={() => updateQuantity(entry.key, -1)}
+                        aria-label={`Remove one ${entry.displayName}`}
                         className="flex h-6 w-6 items-center justify-center rounded-none border border-queen-rose/70 text-xs font-bold text-queen-dark hover:border-queen-pink hover:text-queen-pink"
                       >
                         −
                       </button>
                       <span className="w-5 text-center text-xs font-semibold text-queen-dark">
-                        {quantity}
+                        {entry.quantity}
                       </span>
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item.id, 1)}
-                        aria-label={`Add one ${item.name}`}
+                        onClick={() => updateQuantity(entry.key, 1)}
+                        aria-label={`Add one ${entry.displayName}`}
                         className="flex h-6 w-6 items-center justify-center rounded-none bg-queen-pink text-xs font-bold text-white hover:bg-queen-pink-dark"
                       >
                         +
@@ -885,7 +894,7 @@ export default function CheckoutFlow() {
                     </div>
                   </div>
                   <span className="font-display text-sm font-bold text-queen-dark">
-                    {formatPrice(item.price * quantity)}
+                    {formatPrice(entry.unitPrice * entry.quantity)}
                   </span>
                 </li>
               ))}

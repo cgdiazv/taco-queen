@@ -5,8 +5,9 @@ rules_version = '2';
 // ===============================================================
 //
 // This security rules file assumes the following Cloud Firestore
-// data structures for the Taco Queen web application, with strict
-// per-user ownership anchored to Firebase Authentication UIDs:
+// data structures for the Taco Queen web application and Admin
+// Dashboard, with strict per-user ownership anchored to Firebase
+// Authentication UIDs and admin RBAC via trusted auth token claims:
 //
 // Collection: users
 // Document ID: {userId} (must match Firebase Auth request.auth.uid)
@@ -36,13 +37,14 @@ rules_version = '2';
 //
 // Subcollection: users/{userId}/orders
 // Document ID: {orderId}
-// Access: Owner-only read and create (append-only from client). No client
-//         update or delete. Requires parent user doc to exist on create.
+// Access: Owner read and create (append-only for customer); Admin read and
+//         status/updatedAt update. No client delete. Requires parent user doc
+//         to exist on customer create.
 // Fields:
-//   - reference: string (required, 1-40 chars) - Order reference code
-//   - status: string (required, must be 'Preparing' on client create;
-//             allowed enum: 'Preparing', 'Ready for Pickup', 'Completed')
-//   - items: list (required, size 1-50) - Order line items
+//   - reference: string (required, 1-40 chars, immutable) - Order reference code
+//   - status: string (required, forced to 'Preparing' on create;
+//             allowed enum: 'Preparing', 'Ready for Pickup', 'Completed', 'Cancelled')
+//   - items: list (required, size 1-50, immutable) - Order line items
 //       Each element: map with keys ['id', 'name', 'quantity', 'price']
 //       - id: string (1-100 chars)
 //       - name: string (1-160 chars)
@@ -51,9 +53,50 @@ rules_version = '2';
 //       Note: Firestore Rules CEL cannot iterate arbitrary-length lists, so
 //       structural validation is enforced on list bounds plus first/last items;
 //       authoritative pricing and line-item checks should run server-side.
-//   - total: int or float (required, > 0 and <= 10000) - Order total amount
-//   - notes: string (optional, 0-500 chars) - Special pickup instructions
-//   - createdAt: timestamp (required, recent on create)
+//   - total: int or float (required, > 0 and <= 10000, immutable) - Order total amount
+//   - notes: string (optional, 0-500 chars, immutable) - Special pickup instructions
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedAt: timestamp (optional, recent when written)
+//
+// Collection: orders
+// Document ID: {orderId}
+// Access: Public/authenticated create (guest + signed-in checkout submission
+//         with strict schema validation); Admin-only read and update (contains
+//         customer PII). No client delete.
+// Fields:
+//   - reference: string (required, 1-40 chars, immutable) - Order reference code
+//   - customerName: string (required, 1-120 chars) - Customer name (PII)
+//   - customerEmail: string (required, 3-254 chars, valid email) - Customer email (PII)
+//   - customerPhone: string (required, 1-30 chars) - Customer phone (PII)
+//   - fulfillment: string (required, 'pickup' | 'delivery') - Fulfillment method
+//   - timing: string (required, 1-60 chars) - Requested fulfillment timing
+//   - paymentMethod: string (required, 'counter' | 'card') - Payment method
+//   - status: string (required, forced to 'Preparing' on create;
+//             allowed enum: 'Preparing', 'Ready for Pickup', 'Completed', 'Cancelled')
+//   - items: list (required, size 1-50) - Order line items (validated via isValidOrderItem)
+//   - subtotal: int or float (required, > 0 and <= 10000) - Pre-tax subtotal
+//   - tax: int or float (required, >= 0 and <= 2000) - Tax amount
+//   - deliveryFee: int or float (required, >= 0 and <= 100) - Delivery fee
+//   - tip: int or float (required, >= 0 and <= 2000) - Tip amount
+//   - total: int or float (required, > 0 and <= 15000) - Final order total
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedAt: timestamp (required, recent on create and update)
+//   - deliveryAddress: string (optional, 0-300 chars) - Delivery address (PII)
+//   - notes: string (optional, 0-500 chars) - Special instructions
+//   - userId: string (optional, 0-128 chars, immutable; must match request.auth.uid
+//             when authenticated & non-empty, or be absent/empty when unauthenticated)
+//
+// Document: settings/square
+// Access: Admin-only read, create, update. No delete. NO secret tokens stored here.
+// Fields:
+//   - connected: bool (required) - Whether Square POS/Payments integration is connected
+//   - environment: string (required, 'sandbox' | 'production') - Square environment
+//   - applicationId: string (required, 0-120 chars) - Public Square Application ID
+//   - locationId: string (required, 0-120 chars) - Square Location ID
+//   - merchantName: string (required, 0-120 chars) - Display merchant name
+//   - syncOrders: bool (required) - Sync orders to Square POS
+//   - acceptOnlinePayments: bool (required) - Accept online card payments via Square
+//   - updatedAt: timestamp (required, recent on create and update)
 //
 // All other collections and nested subcollections are denied by default.
 // ===============================================================
@@ -68,6 +111,18 @@ service cloud.firestore {
     // Check if the user is authenticated via Firebase Auth
     function isAuthenticated() {
       return request.auth != null;
+    }
+
+    // Check if the authenticated user is an authorized admin via custom claim
+    // or verified bootstrap admin email (info@tacosqueen.com)
+    function isAdmin() {
+      return isAuthenticated() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        ('email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email == 'info@tacosqueen.com' &&
+          request.auth.token.email_verified == true)
+      );
     }
 
     // Check if the authenticated user owns the target userId path
@@ -128,10 +183,17 @@ service cloud.firestore {
         email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
     }
 
-    // Validate numeric value (int or float) within (minExclusive, maxInclusive]
+    // Validate numeric value (int or float) within (0, maxVal]
     function isValidPositiveAmount(value, maxVal) {
       return (value is int || value is float) &&
         value > 0 &&
+        value <= maxVal;
+    }
+
+    // Validate numeric value (int or float) within [0, maxVal]
+    function isValidNonNegativeAmount(value, maxVal) {
+      return (value is int || value is float) &&
+        value >= 0 &&
         value <= maxVal;
     }
 
@@ -140,6 +202,15 @@ service cloud.firestore {
       return time is timestamp &&
         time > request.time - duration.value(5, 'm') &&
         time <= request.time;
+    }
+
+    // Validate optional userId attribution on top-level order create:
+    // - If unauthenticated: must be absent or empty string ""
+    // - If authenticated and non-empty: must match request.auth.uid
+    function isValidOrderUserIdOnCreate(data) {
+      return !('userId' in data) ||
+        data.userId == '' ||
+        (isAuthenticated() && data.userId == request.auth.uid);
     }
 
     // ===============================================================
@@ -189,14 +260,14 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return hasOnlyAllowedFields([
-          'reference', 'status', 'items', 'total', 'notes', 'createdAt'
+          'reference', 'status', 'items', 'total', 'notes', 'createdAt', 'updatedAt'
         ]) &&
         hasRequiredFields([
           'reference', 'status', 'items', 'total', 'createdAt'
         ]) &&
         validStringLength('reference', 1, 40) &&
         data.status is string &&
-        data.status in ['Preparing', 'Ready for Pickup', 'Completed'] &&
+        data.status in ['Preparing', 'Ready for Pickup', 'Completed', 'Cancelled'] &&
         data.items is list &&
         data.items.size() >= 1 &&
         data.items.size() <= 50 &&
@@ -204,7 +275,71 @@ service cloud.firestore {
         isValidOrderItem(data.items[data.items.size() - 1]) &&
         isValidPositiveAmount(data.total, 10000) &&
         isValidOptionalString('notes', 0, 500) &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidStoreOrder(data) {
+      return hasOnlyAllowedFields([
+          'reference', 'customerName', 'customerEmail', 'customerPhone',
+          'fulfillment', 'timing', 'paymentMethod', 'status', 'items',
+          'subtotal', 'tax', 'deliveryFee', 'tip', 'total',
+          'createdAt', 'updatedAt',
+          'deliveryAddress', 'notes', 'userId'
+        ]) &&
+        hasRequiredFields([
+          'reference', 'customerName', 'customerEmail', 'customerPhone',
+          'fulfillment', 'timing', 'paymentMethod', 'status', 'items',
+          'subtotal', 'tax', 'deliveryFee', 'tip', 'total',
+          'createdAt', 'updatedAt'
+        ]) &&
+        validStringLength('reference', 1, 40) &&
+        validStringLength('customerName', 1, 120) &&
+        validStringLength('customerEmail', 3, 254) &&
+        isValidEmail(data.customerEmail) &&
+        validStringLength('customerPhone', 1, 30) &&
+        data.fulfillment is string &&
+        data.fulfillment in ['pickup', 'delivery'] &&
+        validStringLength('timing', 1, 60) &&
+        data.paymentMethod is string &&
+        data.paymentMethod in ['counter', 'card'] &&
+        data.status is string &&
+        data.status in ['Preparing', 'Ready for Pickup', 'Completed', 'Cancelled'] &&
+        data.items is list &&
+        data.items.size() >= 1 &&
+        data.items.size() <= 50 &&
+        isValidOrderItem(data.items[0]) &&
+        isValidOrderItem(data.items[data.items.size() - 1]) &&
+        isValidPositiveAmount(data.subtotal, 10000) &&
+        isValidNonNegativeAmount(data.tax, 2000) &&
+        isValidNonNegativeAmount(data.deliveryFee, 100) &&
+        isValidNonNegativeAmount(data.tip, 2000) &&
+        isValidPositiveAmount(data.total, 15000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidOptionalString('deliveryAddress', 0, 300) &&
+        isValidOptionalString('notes', 0, 500) &&
+        isValidOptionalString('userId', 0, 128);
+    }
+
+    function isValidSquareSettings(data) {
+      return hasOnlyAllowedFields([
+          'connected', 'environment', 'applicationId', 'locationId',
+          'merchantName', 'syncOrders', 'acceptOnlinePayments', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'connected', 'environment', 'applicationId', 'locationId',
+          'merchantName', 'syncOrders', 'acceptOnlinePayments', 'updatedAt'
+        ]) &&
+        data.connected is bool &&
+        data.environment is string &&
+        data.environment in ['sandbox', 'production'] &&
+        validStringLength('applicationId', 0, 120) &&
+        validStringLength('locationId', 0, 120) &&
+        validStringLength('merchantName', 0, 120) &&
+        data.syncOrders is bool &&
+        data.acceptOnlinePayments is bool &&
+        data.updatedAt is timestamp;
     }
 
     // ===============================================================
@@ -251,19 +386,62 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // User order history (append-only from client; status updates are server-only)
+      // User order history (append-only for owner; admin read & status updates)
       match /orders/{orderId} {
-        allow read: if isOwner(userId);
+        allow read: if isOwner(userId) || isAdmin();
 
         allow create: if isOwner(userId) &&
           userDocExists(userId) &&
           isValidOrder(request.resource.data) &&
           request.resource.data.status == 'Preparing' &&
-          isRecent(request.resource.data.createdAt);
+          isRecent(request.resource.data.createdAt) &&
+          (!('updatedAt' in request.resource.data) ||
+            isRecent(request.resource.data.updatedAt));
 
-        allow update: if false;
+        allow update: if isAdmin() &&
+          isValidOrder(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          areImmutableFieldsUnchanged(['reference', 'items', 'total', 'notes', 'createdAt']) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) ||
+            ('updatedAt' in request.resource.data && isRecent(request.resource.data.updatedAt)));
+
         allow delete: if false;
       }
+    }
+
+    // Top-level store orders (all guest & signed-in checkout submissions; PII is admin-only read)
+    match /orders/{orderId} {
+      allow read: if isAdmin();
+
+      allow create: if isValidStoreOrder(request.resource.data) &&
+        request.resource.data.status == 'Preparing' &&
+        isValidOrderUserIdOnCreate(request.resource.data) &&
+        isRecent(request.resource.data.createdAt) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+        isValidStoreOrder(request.resource.data) &&
+        areImmutableFieldsUnchanged(['reference', 'userId', 'createdAt']) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow delete: if false;
+    }
+
+    // Admin Square POS/Payments configuration (non-secret metadata only)
+    match /settings/square {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidSquareSettings(request.resource.data) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+        isValidSquareSettings(request.resource.data) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow delete: if false;
     }
 
     // ===============================================================

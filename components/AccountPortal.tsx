@@ -315,10 +315,14 @@ export default function AccountPortal() {
 
   function handleReorder(order: RecentOrder) {
     for (const line of order.items) {
-      const menuMatch = MENU_ITEMS.find((m) => m.id === line.id);
+      const [baseId, optionLabel] = line.id.split("::");
+      const menuMatch = MENU_ITEMS.find((m) => m.id === baseId);
       if (menuMatch) {
+        const optionMatch = optionLabel
+          ? menuMatch.options?.find((opt) => opt.label === optionLabel)
+          : undefined;
         for (let i = 0; i < line.quantity; i += 1) {
-          addItem(menuMatch);
+          addItem(menuMatch, optionMatch);
         }
       }
     }

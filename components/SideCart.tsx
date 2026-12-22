@@ -134,12 +134,12 @@ export default function SideCart() {
                 </div>
               ) : (
                 <ul className="divide-y divide-queen-rose/25">
-                  {entries.map(({ item, quantity }) => (
-                    <li key={item.id} className="flex gap-4 py-4 first:pt-0">
+                  {entries.map((entry) => (
+                    <li key={entry.key} className="flex gap-4 py-4 first:pt-0">
                       <div className="relative h-20 w-20 shrink-0 overflow-hidden bg-queen-blush">
                         <Image
-                          src={item.image}
-                          alt={item.name}
+                          src={entry.item.image}
+                          alt={entry.displayName}
                           fill
                           sizes="80px"
                           className="object-cover"
@@ -147,11 +147,18 @@ export default function SideCart() {
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col justify-between">
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-display text-sm font-bold leading-snug text-queen-dark">
-                            {item.name}
-                          </h3>
+                          <div className="min-w-0">
+                            <h3 className="font-display text-sm font-bold leading-snug text-queen-dark">
+                              {entry.item.name}
+                            </h3>
+                            {entry.selectedOption && (
+                              <p className="mt-0.5 text-xs font-semibold text-queen-pink-dark">
+                                Meat: {entry.selectedOption.label}
+                              </p>
+                            )}
+                          </div>
                           <span className="shrink-0 font-display text-sm font-bold text-queen-dark">
-                            {formatPrice(item.price * quantity)}
+                            {formatPrice(entry.unitPrice * entry.quantity)}
                           </span>
                         </div>
 
@@ -159,19 +166,19 @@ export default function SideCart() {
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => updateQuantity(item.id, -1)}
-                              aria-label={`Decrease quantity of ${item.name}`}
+                              onClick={() => updateQuantity(entry.key, -1)}
+                              aria-label={`Decrease quantity of ${entry.displayName}`}
                               className="flex h-7 w-7 items-center justify-center rounded-none border border-queen-rose/70 text-sm font-bold text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink"
                             >
                               −
                             </button>
                             <span className="w-6 text-center text-sm font-semibold text-queen-dark">
-                              {quantity}
+                              {entry.quantity}
                             </span>
                             <button
                               type="button"
-                              onClick={() => updateQuantity(item.id, 1)}
-                              aria-label={`Increase quantity of ${item.name}`}
+                              onClick={() => updateQuantity(entry.key, 1)}
+                              aria-label={`Increase quantity of ${entry.displayName}`}
                               className="flex h-7 w-7 items-center justify-center rounded-none bg-queen-pink text-sm font-bold text-white transition-colors hover:bg-queen-pink-dark"
                             >
                               +
@@ -180,7 +187,7 @@ export default function SideCart() {
 
                           <button
                             type="button"
-                            onClick={() => removeItem(item.id)}
+                            onClick={() => removeItem(entry.key)}
                             className="text-xs font-medium text-queen-muted underline underline-offset-2 transition-colors hover:text-queen-pink"
                           >
                             Remove

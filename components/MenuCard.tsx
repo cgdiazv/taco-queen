@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import { useCart } from "@/components/CartContext";
-import { formatPrice, type MenuItem } from "@/data/menu";
+import { formatPrice, type MenuItem, type MenuItemOption } from "@/data/menu";
 
 interface MenuCardProps {
   item: MenuItem;
@@ -10,7 +11,12 @@ interface MenuCardProps {
 
 export default function MenuCard({ item }: MenuCardProps) {
   const { addItem, getQuantity } = useCart();
-  const quantityInCart = getQuantity(item.id);
+  const [selectedOption, setSelectedOption] = useState<
+    MenuItemOption | undefined
+  >(() => item.options?.[0]);
+
+  const activePrice = selectedOption ? selectedOption.price : item.price;
+  const quantityInCart = getQuantity(item.id, selectedOption?.label);
 
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-none border border-queen-rose/30 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-queen-pink/40 hover:shadow-xl hover:shadow-queen-pink/10">
@@ -38,9 +44,9 @@ export default function MenuCard({ item }: MenuCardProps) {
           )}
         </div>
 
-        {/* Price Tag */}
+        {/* Dynamic Price Tag */}
         <div className="absolute bottom-3 right-3 rounded-none bg-white/95 px-3.5 py-1 font-display text-sm font-bold text-queen-dark shadow-md backdrop-blur-sm">
-          {formatPrice(item.price)}
+          {formatPrice(activePrice)}
         </div>
       </div>
 
@@ -53,17 +59,53 @@ export default function MenuCard({ item }: MenuCardProps) {
           {item.description}
         </p>
 
+        {/* Meat / Option Selector */}
+        {item.options && item.options.length > 0 && (
+          <div className="mt-4 border-t border-queen-rose/25 pt-4">
+            <p className="mb-2 font-display text-[11px] font-bold uppercase tracking-wider text-queen-dark">
+              {item.optionGroupLabel ?? "Select Option"}
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {item.options.map((option) => {
+                const isSelected = selectedOption?.label === option.label;
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedOption(option)}
+                    className={`flex items-center justify-between rounded-none border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      isSelected
+                        ? "border-queen-pink bg-queen-pink text-white"
+                        : "border-queen-rose/50 bg-white text-queen-dark hover:border-queen-pink hover:text-queen-pink"
+                    }`}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    <span
+                      className={
+                        isSelected ? "text-white/95" : "text-queen-muted"
+                      }
+                    >
+                      ${option.price}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Action Button */}
-        <div className="mt-5 flex items-center justify-between gap-3 pt-2">
+        <div className="mt-5 flex items-center justify-between gap-3 pt-1">
           <button
             type="button"
-            onClick={() => addItem(item)}
+            onClick={() => addItem(item, selectedOption)}
             className="inline-flex w-full items-center justify-center gap-2 rounded-none bg-queen-blush px-5 py-2.5 text-sm font-semibold text-queen-pink-dark transition-all hover:bg-queen-pink hover:text-white active:scale-[0.98]"
           >
             <span>
               {quantityInCart > 0
-                ? `Add Another (${quantityInCart})`
-                : "Add to Cart"}
+                ? `Add Another (${quantityInCart}) · ${formatPrice(activePrice)}`
+                : `Add to Cart · ${formatPrice(activePrice)}`}
             </span>
             <span aria-hidden="true">+</span>
           </button>

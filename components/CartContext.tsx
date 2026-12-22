@@ -8,10 +8,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { MenuItem } from "@/data/menu";
+import type { MenuItem, MenuItemOption } from "@/data/menu";
 
 export interface CartEntry {
+  key: string;
   item: MenuItem;
+  selectedOption?: MenuItemOption;
+  displayName: string;
+  unitPrice: number;
   quantity: number;
 }
 
@@ -20,10 +24,10 @@ interface CartContextValue {
   isOpen: boolean;
   totalItems: number;
   subtotal: number;
-  getQuantity: (itemId: string) => number;
-  addItem: (item: MenuItem) => void;
-  updateQuantity: (itemId: string, delta: number) => void;
-  removeItem: (itemId: string) => void;
+  getQuantity: (itemId: string, optionLabel?: string) => number;
+  addItem: (item: MenuItem, selectedOption?: MenuItemOption) => void;
+  updateQuantity: (cartKey: string, delta: number) => void;
+  removeItem: (cartKey: string) => void;
   clearCart: () => void;
   openCart: () => void;
   closeCart: () => void;
@@ -31,46 +35,64 @@ interface CartContextValue {
 
 const CartContext = createContext<CartContextValue | null>(null);
 
+export function buildCartKey(itemId: string, optionLabel?: string): string {
+  return optionLabel ? `${itemId}::${optionLabel}` : itemId;
+}
+
 export function CartProvider({ children }: { children: ReactNode }) {
   const [cartMap, setCartMap] = useState<Record<string, CartEntry>>({});
   const [isOpen, setIsOpen] = useState(false);
 
-  const addItem = useCallback((item: MenuItem) => {
-    setCartMap((prev) => {
-      const existing = prev[item.id];
-      return {
-        ...prev,
-        [item.id]: {
-          item,
-          quantity: existing ? existing.quantity + 1 : 1,
-        },
-      };
-    });
-    setIsOpen(true);
-  }, []);
+  const addItem = useCallback(
+    (item: MenuItem, selectedOption?: MenuItemOption) => {
+      const resolvedOption = selectedOption ?? item.options?.[0];
+      const key = buildCartKey(item.id, resolvedOption?.label);
+      const unitPrice = resolvedOption ? resolvedOption.price : item.price;
+      const displayName = resolvedOption
+        ? `${item.name} — ${resolvedOption.label}`
+        : item.name;
 
-  const updateQuantity = useCallback((itemId: string, delta: number) => {
+      setCartMap((prev) => {
+        const existing = prev[key];
+        return {
+          ...prev,
+          [key]: {
+            key,
+            item,
+            selectedOption: resolvedOption,
+            displayName,
+            unitPrice,
+            quantity: existing ? existing.quantity + 1 : 1,
+          },
+        };
+      });
+      setIsOpen(true);
+    },
+    []
+  );
+
+  const updateQuantity = useCallback((cartKey: string, delta: number) => {
     setCartMap((prev) => {
-      const existing = prev[itemId];
+      const existing = prev[cartKey];
       if (!existing) return prev;
       const nextQty = existing.quantity + delta;
       if (nextQty <= 0) {
         const rest = { ...prev };
-        delete rest[itemId];
+        delete rest[cartKey];
         return rest;
       }
       return {
         ...prev,
-        [itemId]: { ...existing, quantity: nextQty },
+        [cartKey]: { ...existing, quantity: nextQty },
       };
     });
   }, []);
 
-  const removeItem = useCallback((itemId: string) => {
+  const removeItem = useCallback((cartKey: string) => {
     setCartMap((prev) => {
-      if (!prev[itemId]) return prev;
+      if (!prev[cartKey]) return prev;
       const rest = { ...prev };
-      delete rest[itemId];
+      delete rest[cartKey];
       return rest;
     });
   }, []);
@@ -92,14 +114,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const subtotal = useMemo(
     () =>
       entries.reduce(
-        (sum, entry) => sum + entry.item.price * entry.quantity,
+        (sum, entry) => sum + entry.unitPrice * entry.quantity,
         0
       ),
     [entries]
   );
 
   const getQuantity = useCallback(
-    (itemId: string) => cartMap[itemId]?.quantity ?? 0,
+    (itemId: string, optionLabel?: string) => {
+      const key = buildCartKey(itemId, optionLabel);
+      return cartMap[key]?.quantity ?? 0;
+    },
     [cartMap]
   );
 

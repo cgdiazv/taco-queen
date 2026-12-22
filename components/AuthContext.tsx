@@ -57,12 +57,36 @@ export interface OrderLineItem {
   price: number;
 }
 
+export type OrderStatus =
+  | "Preparing"
+  | "Ready for Pickup"
+  | "Completed"
+  | "Cancelled";
+
 export interface RecentOrder {
   id: string;
   reference: string;
   date: string;
-  status: "Preparing" | "Ready for Pickup" | "Completed";
+  status: OrderStatus;
   items: OrderLineItem[];
+  total: number;
+  notes?: string;
+}
+
+export interface RecordOrderInput {
+  reference: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  fulfillment: "pickup" | "delivery";
+  timing: string;
+  deliveryAddress?: string;
+  paymentMethod: "counter" | "card";
+  items: OrderLineItem[];
+  subtotal: number;
+  tax: number;
+  deliveryFee: number;
+  tip: number;
   total: number;
   notes?: string;
 }
@@ -99,12 +123,7 @@ interface AuthContextValue {
   addAddress: (input: Omit<SavedAddress, "id">) => Promise<void>;
   removeAddress: (addressId: string) => Promise<void>;
   setDefaultAddress: (addressId: string) => Promise<void>;
-  recordOrder: (input: {
-    reference: string;
-    items: OrderLineItem[];
-    total: number;
-    notes?: string;
-  }) => Promise<void>;
+  recordOrder: (input: RecordOrderInput) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -315,8 +334,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const nextOrders: RecentOrder[] = snapshot.docs.map((docSnap) => {
             const d = docSnap.data();
             const rawStatus = String(d.status ?? "Preparing");
-            const status: RecentOrder["status"] =
-              rawStatus === "Ready for Pickup" || rawStatus === "Completed"
+            const status: OrderStatus =
+              rawStatus === "Ready for Pickup" ||
+              rawStatus === "Completed" ||
+              rawStatus === "Cancelled"
                 ? rawStatus
                 : "Preparing";
 
@@ -551,21 +572,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const recordOrder = useCallback(
-    async (input: {
-      reference: string;
-      items: OrderLineItem[];
-      total: number;
-      notes?: string;
-    }) => {
-      if (!db || !firebaseUser) return;
-      await addDoc(collection(db, "users", firebaseUser.uid, "orders"), {
+    async (input: RecordOrderInput) => {
+      if (!db) return;
+
+      const orderRef = doc(collection(db, "orders"));
+      const cleanNotes = input.notes?.trim() ?? "";
+
+      await setDoc(orderRef, {
         reference: input.reference,
+        customerName: input.customerName.trim(),
+        customerEmail: input.customerEmail.trim().toLowerCase(),
+        customerPhone: input.customerPhone.trim(),
+        fulfillment: input.fulfillment,
+        timing: input.timing,
+        deliveryAddress: input.deliveryAddress?.trim() ?? "",
+        paymentMethod: input.paymentMethod,
         status: "Preparing",
         items: input.items,
+        subtotal: input.subtotal,
+        tax: input.tax,
+        deliveryFee: input.deliveryFee,
+        tip: input.tip,
         total: input.total,
-        notes: input.notes?.trim() ?? "",
+        notes: cleanNotes,
+        userId: firebaseUser?.uid ?? "",
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
+
+      if (firebaseUser) {
+        await setDoc(
+          doc(db, "users", firebaseUser.uid, "orders", orderRef.id),
+          {
+            reference: input.reference,
+            status: "Preparing",
+            items: input.items,
+            total: input.total,
+            notes: cleanNotes,
+            createdAt: serverTimestamp(),
+          }
+        );
+      }
     },
     [firebaseUser]
   );
