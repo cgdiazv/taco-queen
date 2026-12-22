@@ -1,12 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { del, list, put } from "@vercel/blob";
 import { connection, type NextRequest } from "next/server";
 import {
   ALLOWED_MEDIA_FOLDERS,
   STATIC_MEDIA_ASSETS,
+  toMediaDocId,
   type MediaAsset,
   type MediaFolder,
 } from "@/data/media-manifest";
+import {
+  deleteFirestoreMedia,
+  listFirestoreMedia,
+  upsertFirestoreMedia,
+} from "@/lib/firestore-rest";
 
 export type { MediaAsset };
 
@@ -32,9 +39,28 @@ function isAllowedFolder(folder: string): folder is MediaFolder {
   return (ALLOWED_MEDIA_FOLDERS as readonly string[]).includes(folder);
 }
 
+function hasBlobToken(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+}
+
+function isVercelBlobUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.endsWith(".public.blob.vercel-storage.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function verifyAdminRequest(
   request: NextRequest
-): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+): Promise<
+  | { ok: true; token: string }
+  | { ok: false; status: number; error: string }
+> {
   const authHeader = request.headers.get("authorization") ?? "";
   const token = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
@@ -111,7 +137,7 @@ async function verifyAdminRequest(
       return { ok: false, status: 403, error: "Admin permission required." };
     }
 
-    return { ok: true };
+    return { ok: true, token };
   } catch {
     return {
       ok: false,
@@ -141,7 +167,7 @@ function sanitizeFilename(originalName: string): {
   return { base: base || "image", ext };
 }
 
-async function listMediaAssets(): Promise<MediaAsset[]> {
+async function listLocalPublicAssets(): Promise<MediaAsset[]> {
   const publicDir = getPublicDir();
   const assets: MediaAsset[] = [];
 
@@ -151,10 +177,14 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
     try {
       entries = await fs.readdir(folderPath, { withFileTypes: true });
     } catch {
-      // On serverless hosts (e.g. Vercel), /public may not exist on the function disk.
-      // Fall back to the bundled static manifest for this folder.
       assets.push(
-        ...STATIC_MEDIA_ASSETS.filter((asset) => asset.folder === folder)
+        ...STATIC_MEDIA_ASSETS.filter((asset) => asset.folder === folder).map(
+          (asset) => ({
+            ...asset,
+            docId: toMediaDocId(asset.id),
+            storage: "static" as const,
+          })
+        )
       );
       continue;
     }
@@ -167,12 +197,15 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
       const fullPath = path.join(folderPath, entry.name);
       try {
         const stat = await fs.stat(fullPath);
+        const id = `${folder}/${entry.name}`;
         assets.push({
-          id: `${folder}/${entry.name}`,
-          url: `/${folder}/${entry.name}`,
+          id,
+          docId: toMediaDocId(id),
+          url: `/${id}`,
           name: entry.name,
           folder,
           size: stat.size,
+          storage: "local",
           modifiedAt: stat.mtime.toISOString(),
         });
       } catch {
@@ -181,8 +214,71 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
     }
   }
 
-  assets.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
   return assets;
+}
+
+async function listVercelBlobAssets(): Promise<MediaAsset[]> {
+  if (!hasBlobToken()) return [];
+
+  try {
+    const result = await list({ limit: 500 });
+    return result.blobs
+      .map((blob): MediaAsset | null => {
+        const cleanPath = blob.pathname.replace(/^\/+/, "");
+        const [firstSegment, ...rest] = cleanPath.split("/");
+        const folder: MediaFolder = isAllowedFolder(firstSegment)
+          ? firstSegment
+          : "products";
+        const name = rest.length > 0 ? rest.join("/") : firstSegment;
+        if (!name) return null;
+
+        return {
+          id: cleanPath,
+          docId: toMediaDocId(cleanPath),
+          url: blob.url,
+          name,
+          folder,
+          size: blob.size,
+          storage: "vercel-blob",
+          modifiedAt: blob.uploadedAt.toISOString(),
+        };
+      })
+      .filter((item): item is MediaAsset => item !== null);
+  } catch (err) {
+    console.error("[Media API] Vercel Blob list error:", err);
+    return [];
+  }
+}
+
+async function listMediaAssets(): Promise<MediaAsset[]> {
+  const [firestoreAssets, blobAssets] = await Promise.all([
+    listFirestoreMedia(),
+    listVercelBlobAssets(),
+  ]);
+
+  const byKey = new Map<string, MediaAsset>();
+
+  // Base catalog: prefer Firestore media collection when populated;
+  // otherwise fall back to local public/ + static manifest.
+  const baseAssets =
+    firestoreAssets && firestoreAssets.length > 0
+      ? firestoreAssets
+      : await listLocalPublicAssets();
+
+  for (const asset of baseAssets) {
+    byKey.set(asset.url, asset);
+  }
+
+  // Merge any Vercel Blob uploads not already indexed in Firestore
+  for (const blobAsset of blobAssets) {
+    if (!byKey.has(blobAsset.url)) {
+      byKey.set(blobAsset.url, blobAsset);
+    }
+  }
+
+  const merged = Array.from(byKey.values());
+  merged.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+  return merged;
 }
 
 export async function GET() {
@@ -190,13 +286,13 @@ export async function GET() {
   try {
     const assets = await listMediaAssets();
     return Response.json(
-      { assets },
+      { assets, blobConfigured: hasBlobToken() },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
     console.error("[Media API] GET error:", err);
     return Response.json(
-      { assets: STATIC_MEDIA_ASSETS },
+      { assets: STATIC_MEDIA_ASSETS, blobConfigured: hasBlobToken() },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
@@ -238,24 +334,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const publicDir = getPublicDir();
-  const targetDir = path.join(publicDir, folder);
-  try {
-    await fs.mkdir(targetDir, { recursive: true });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
-      return Response.json(
-        {
-          error:
-            "This hosting environment has a read-only filesystem. Connect Firebase Storage or Vercel Blob to upload images in production.",
-        },
-        { status: 501 }
-      );
-    }
-    throw err;
-  }
-
+  const useBlob = hasBlobToken();
   const uploaded: MediaAsset[] = [];
 
   for (const file of incomingFiles) {
@@ -276,49 +355,99 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let finalName = `${clean.base}${clean.ext}`;
-    let fullPath = path.join(targetDir, finalName);
+    const nowIso = new Date().toISOString();
 
-    try {
-      await fs.access(fullPath);
-      finalName = `${clean.base}-${Date.now().toString(36).slice(-4)}${clean.ext}`;
-      fullPath = path.join(targetDir, finalName);
-    } catch {
-      // File does not exist yet — safe to use original sanitized name
-    }
+    if (useBlob) {
+      const pathname = `${folder}/${clean.base}${clean.ext}`;
+      const blob = await put(pathname, file, {
+        access: "public",
+        addRandomSuffix: true,
+        contentType: file.type || undefined,
+      });
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    try {
-      await fs.writeFile(fullPath, buffer);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
-        return Response.json(
-          {
-            error:
-              "This hosting environment has a read-only filesystem. Connect Firebase Storage or Vercel Blob to upload images in production.",
-          },
-          { status: 501 }
-        );
+      const storedName = path.basename(blob.pathname);
+      const asset: MediaAsset = {
+        id: blob.pathname,
+        docId: toMediaDocId(blob.pathname),
+        url: blob.url,
+        name: storedName,
+        folder,
+        size: file.size,
+        storage: "vercel-blob",
+        modifiedAt: nowIso,
+      };
+
+      await upsertFirestoreMedia(asset, authCheck.token);
+      uploaded.push(asset);
+    } else {
+      const publicDir = getPublicDir();
+      const targetDir = path.join(publicDir, folder);
+      try {
+        await fs.mkdir(targetDir, { recursive: true });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+          return Response.json(
+            {
+              error:
+                "Vercel Blob is not configured yet. Add a Vercel Blob store in your Vercel project (sets BLOB_READ_WRITE_TOKEN) and redeploy to enable uploads.",
+            },
+            { status: 501 }
+          );
+        }
+        throw err;
       }
-      throw err;
-    }
-    const stat = await fs.stat(fullPath);
 
-    uploaded.push({
-      id: `${folder}/${finalName}`,
-      url: `/${folder}/${finalName}`,
-      name: finalName,
-      folder,
-      size: stat.size,
-      modifiedAt: stat.mtime.toISOString(),
-    });
+      let finalName = `${clean.base}${clean.ext}`;
+      let fullPath = path.join(targetDir, finalName);
+
+      try {
+        await fs.access(fullPath);
+        finalName = `${clean.base}-${Date.now().toString(36).slice(-4)}${clean.ext}`;
+        fullPath = path.join(targetDir, finalName);
+      } catch {
+        // File does not exist yet
+      }
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      try {
+        await fs.writeFile(fullPath, buffer);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+          return Response.json(
+            {
+              error:
+                "Vercel Blob is not configured yet. Add a Vercel Blob store in your Vercel project (sets BLOB_READ_WRITE_TOKEN) and redeploy to enable uploads.",
+            },
+            { status: 501 }
+          );
+        }
+        throw err;
+      }
+      const stat = await fs.stat(fullPath);
+
+      const id = `${folder}/${finalName}`;
+      const asset: MediaAsset = {
+        id,
+        docId: toMediaDocId(id),
+        url: `/${id}`,
+        name: finalName,
+        folder,
+        size: stat.size,
+        storage: "local",
+        modifiedAt: stat.mtime.toISOString(),
+      };
+
+      await upsertFirestoreMedia(asset, authCheck.token);
+      uploaded.push(asset);
+    }
   }
 
   return Response.json(
     {
       uploaded,
-      message: `Uploaded ${uploaded.length} image${uploaded.length === 1 ? "" : "s"} to /${folder}.`,
+      message: `Uploaded ${uploaded.length} image${uploaded.length === 1 ? "" : "s"} to ${useBlob ? "Vercel Blob" : `/${folder}`}.`,
     },
     { status: 201 }
   );
@@ -330,33 +459,62 @@ export async function DELETE(request: NextRequest) {
     return Response.json({ error: authCheck.error }, { status: authCheck.status });
   }
 
-  let body: { id?: string; url?: string };
+  let body: { id?: string; docId?: string; url?: string };
   try {
-    body = (await request.json()) as { id?: string; url?: string };
+    body = (await request.json()) as {
+      id?: string;
+      docId?: string;
+      url?: string;
+    };
   } catch {
     return Response.json({ error: "Invalid request body." }, { status: 400 });
   }
 
-  const rawTarget = (body.id || body.url || "").replace(/^\/+/, "");
-  const [folder, ...rest] = rawTarget.split("/");
-  const fileName = rest.join("/");
+  const targetUrl = body.url?.trim() ?? "";
+  const targetId = (body.id || targetUrl).replace(/^\/+/, "");
+  const docId = body.docId?.trim() || (targetId ? toMediaDocId(targetId) : "");
 
-  if (!folder || !fileName || !isAllowedFolder(folder) || fileName.includes("..")) {
+  if (!targetId && !targetUrl) {
     return Response.json({ error: "Invalid image path." }, { status: 400 });
   }
 
-  const publicDir = getPublicDir();
-  const folderDir = path.resolve(publicDir, folder);
-  const resolvedTarget = path.resolve(folderDir, fileName);
+  // Delete from Vercel Blob if stored there
+  if (isVercelBlobUrl(targetUrl)) {
+    if (!hasBlobToken()) {
+      return Response.json(
+        { error: "BLOB_READ_WRITE_TOKEN is not configured." },
+        { status: 501 }
+      );
+    }
+    try {
+      await del(targetUrl);
+    } catch (err) {
+      console.error("[Media API] Vercel Blob delete error:", err);
+    }
+  } else if (targetUrl.startsWith("/") || targetId.includes("/")) {
+    // Attempt local file deletion if present on writable disk
+    const rawTarget = (targetUrl || targetId).replace(/^\/+/, "");
+    const [folder, ...rest] = rawTarget.split("/");
+    const fileName = rest.join("/");
 
-  if (!resolvedTarget.startsWith(`${folderDir}${path.sep}`)) {
-    return Response.json({ error: "Forbidden file path." }, { status: 403 });
+    if (folder && fileName && isAllowedFolder(folder) && !fileName.includes("..")) {
+      const publicDir = getPublicDir();
+      const folderDir = path.resolve(publicDir, folder);
+      const resolvedTarget = path.resolve(folderDir, fileName);
+
+      if (resolvedTarget.startsWith(`${folderDir}${path.sep}`)) {
+        try {
+          await fs.unlink(resolvedTarget);
+        } catch {
+          // Ignore ENOENT / EROFS for static bundled assets
+        }
+      }
+    }
   }
 
-  try {
-    await fs.unlink(resolvedTarget);
-    return Response.json({ deleted: true, id: `${folder}/${fileName}` });
-  } catch {
-    return Response.json({ error: "Image not found." }, { status: 404 });
+  if (docId) {
+    await deleteFirestoreMedia(docId, authCheck.token);
   }
+
+  return Response.json({ deleted: true, id: targetId || targetUrl });
 }

@@ -89,6 +89,7 @@ export interface RecordOrderInput {
   tip: number;
   total: number;
   notes?: string;
+  skipStoreOrderWrite?: boolean;
 }
 
 export interface UserProfile {
@@ -575,43 +576,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (input: RecordOrderInput) => {
       if (!db) return;
 
-      const orderRef = doc(collection(db, "orders"));
+      const orderId = input.reference;
+      const orderRef = doc(db, "orders", orderId);
       const cleanNotes = input.notes?.trim() ?? "";
 
-      await setDoc(orderRef, {
-        reference: input.reference,
-        customerName: input.customerName.trim(),
-        customerEmail: input.customerEmail.trim().toLowerCase(),
-        customerPhone: input.customerPhone.trim(),
-        fulfillment: input.fulfillment,
-        timing: input.timing,
-        deliveryAddress: input.deliveryAddress?.trim() ?? "",
-        paymentMethod: input.paymentMethod,
-        status: "Preparing",
-        items: input.items,
-        subtotal: input.subtotal,
-        tax: input.tax,
-        deliveryFee: input.deliveryFee,
-        tip: input.tip,
-        total: input.total,
-        notes: cleanNotes,
-        userId: firebaseUser?.uid ?? "",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (!input.skipStoreOrderWrite) {
+        await setDoc(orderRef, {
+          reference: input.reference,
+          customerName: input.customerName.trim(),
+          customerEmail: input.customerEmail.trim().toLowerCase(),
+          customerPhone: input.customerPhone.trim(),
+          fulfillment: input.fulfillment,
+          timing: input.timing,
+          deliveryAddress: input.deliveryAddress?.trim() ?? "",
+          paymentMethod: input.paymentMethod,
+          status: "Preparing",
+          items: input.items,
+          subtotal: input.subtotal,
+          tax: input.tax,
+          deliveryFee: input.deliveryFee,
+          tip: input.tip,
+          total: input.total,
+          notes: cleanNotes,
+          userId: firebaseUser?.uid ?? "",
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       if (firebaseUser) {
-        await setDoc(
-          doc(db, "users", firebaseUser.uid, "orders", orderRef.id),
-          {
-            reference: input.reference,
-            status: "Preparing",
-            items: input.items,
-            total: input.total,
-            notes: cleanNotes,
-            createdAt: serverTimestamp(),
-          }
-        );
+        await setDoc(doc(db, "users", firebaseUser.uid, "orders", orderId), {
+          reference: input.reference,
+          status: "Preparing",
+          items: input.items,
+          total: input.total,
+          notes: cleanNotes,
+          createdAt: serverTimestamp(),
+        });
       }
     },
     [firebaseUser]

@@ -60,7 +60,7 @@ const LABEL_CLASS =
   "mb-1.5 block font-display text-xs font-bold uppercase tracking-wider text-queen-dark";
 
 export default function CheckoutFlow() {
-  const { profile, recordOrder } = useAuth();
+  const { firebaseUser, profile, recordOrder } = useAuth();
   const { entries, subtotal, updateQuantity, clearCart } = useCart();
 
   // Contact state (falls back to signed-in profile)
@@ -121,14 +121,27 @@ export default function CheckoutFlow() {
       .join(" | ");
 
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (firebaseUser) {
+        try {
+          const idToken = await firebaseUser.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        } catch {
+          // Proceed as unauthenticated order if token refresh fails
+        }
+      }
+
       const response = await fetch("/api/contact", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           type: "order",
           name: effectiveName,
           email: effectiveEmail,
           phone: effectivePhone,
+          userId: firebaseUser?.uid,
           fulfillment: "pickup",
           timing: timingLabel,
           paymentMethod,
@@ -178,9 +191,10 @@ export default function CheckoutFlow() {
           tip,
           total: grandTotal,
           notes: combinedNotes,
+          skipStoreOrderWrite: Boolean(data.orderSaved),
         });
-      } catch {
-        // Order submission succeeded even if Firestore history write fails
+      } catch (err) {
+        console.error("Failed to record order history in Firestore:", err);
       }
 
       setConfirmedOrder({

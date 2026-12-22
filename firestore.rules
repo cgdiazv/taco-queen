@@ -124,6 +124,21 @@ rules_version = '2';
 //       when non-empty.
 //   - updatedAt: timestamp (required, recent on create and update)
 //
+// Collection: media
+// Document ID: {mediaId}
+// Access: Public read (site image URLs and metadata, no PII); Admin-only
+//         create, update, and delete.
+// Fields:
+//   - id: string (required, 1-200 chars, immutable after create) - Logical asset ID
+//         (e.g. 'products/tres-tacos.webp' or Vercel Blob pathname)
+//   - url: string (required, 1-500 chars) - Relative '/...' path or 'https://...' URL
+//   - name: string (required, 1-160 chars) - Asset filename
+//   - folder: string (required, 'products' | 'images' | 'slides' | 'logo' | 'icons')
+//   - size: int (required, >= 0 and <= 50000000) - File size in bytes
+//   - storage: string (required, 'static' | 'vercel-blob' | 'local') - Storage backend
+//   - modifiedAt: string (required, 1-64 chars, ISO 8601 timestamp string)
+//   - updatedAt: timestamp (required, recent on create and update)
+//
 // All other collections and nested subcollections are denied by default.
 // ===============================================================
 
@@ -207,6 +222,24 @@ service cloud.firestore {
     function isValidEmail(email) {
       return email is string &&
         email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Validate ISO 8601 date-time string format (format-only check)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$");
+    }
+
+    // Validate media asset URL: safe relative path ('/...' without '//' or '..')
+    // or HTTPS URL (e.g. Vercel Blob)
+    function isValidMediaUrl(url) {
+      return url is string &&
+        url.size() >= 1 &&
+        url.size() <= 500 &&
+        (
+          (url.matches("^/[^/].*") && !url.matches(".*\\.\\..*")) ||
+          url.matches("^https://.*")
+        );
     }
 
     // Validate numeric value (int or float) within (0, maxVal]
@@ -411,6 +444,30 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMedia(data) {
+      return hasOnlyAllowedFields([
+          'id', 'url', 'name', 'folder', 'size', 'storage', 'modifiedAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id', 'url', 'name', 'folder', 'size', 'storage', 'modifiedAt', 'updatedAt'
+        ]) &&
+        validStringLength('id', 1, 200) &&
+        !data.id.matches(".*\\.\\..*") &&
+        isValidMediaUrl(data.url) &&
+        validStringLength('name', 1, 160) &&
+        !data.name.matches(".*\\.\\..*") &&
+        data.folder is string &&
+        data.folder in ['products', 'images', 'slides', 'logo', 'icons'] &&
+        data.size is int &&
+        data.size >= 0 &&
+        data.size <= 50000000 &&
+        data.storage is string &&
+        data.storage in ['static', 'vercel-blob', 'local'] &&
+        validStringLength('modifiedAt', 1, 64) &&
+        isValidDateString(data.modifiedAt) &&
+        data.updatedAt is timestamp;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -519,6 +576,23 @@ service cloud.firestore {
 
       allow create, update: if isAdmin() &&
         isValidProduct(request.resource.data, productId) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow delete: if isAdmin();
+    }
+
+    // Public site media library catalog (no PII; admin-managed)
+    match /media/{mediaId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+        isValidMedia(request.resource.data) &&
+        isRecent(request.resource.data.updatedAt);
+
+      allow update: if isAdmin() &&
+        isValidMedia(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id']) &&
+        request.resource.data.id == resource.data.id &&
         isRecent(request.resource.data.updatedAt);
 
       allow delete: if isAdmin();

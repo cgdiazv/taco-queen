@@ -187,7 +187,11 @@ export default function AdminMediaLibrary({
           "Content-Type": "application/json",
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ id: asset.id }),
+        body: JSON.stringify({
+          id: asset.id,
+          docId: asset.docId,
+          url: asset.url,
+        }),
       });
 
       const data = (await res.json()) as { error?: string };

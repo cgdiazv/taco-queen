@@ -1,12 +1,22 @@
 export type MediaFolder = "products" | "images" | "slides" | "logo" | "icons";
+export type MediaStorageType = "static" | "vercel-blob" | "local";
 
 export interface MediaAsset {
   id: string;
+  docId?: string;
   url: string;
   name: string;
   folder: MediaFolder;
   size: number;
+  storage?: MediaStorageType;
   modifiedAt: string;
+}
+
+export function toMediaDocId(id: string): string {
+  return id
+    .replace(/^\/+/, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "__")
+    .slice(0, 180);
 }
 
 export const ALLOWED_MEDIA_FOLDERS: readonly MediaFolder[] = [

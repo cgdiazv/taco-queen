@@ -1,5 +1,6 @@
 import { MENU_CATEGORIES, MENU_ITEMS } from "@/data/menu";
 import { siteConfig } from "@/data/site";
+import { createFirestoreOrder } from "@/lib/firestore-rest";
 import { sendCateringEmails, sendOrderEmails } from "@/lib/order-email";
 
 interface OrderItemPayload {
@@ -14,6 +15,7 @@ interface ContactOrOrderPayload {
   name?: string;
   phone?: string;
   email?: string;
+  userId?: string;
   fulfillment?: "pickup" | "delivery";
   timing?: string;
   deliveryAddress?: string;
@@ -88,40 +90,87 @@ export async function POST(request: Request) {
       (sum, item) => sum + item.price * item.quantity,
       0
     );
+    const subtotal =
+      typeof payload.subtotal === "number" && Number.isFinite(payload.subtotal)
+        ? payload.subtotal
+        : computedSubtotal;
+    const tax =
+      typeof payload.tax === "number" && Number.isFinite(payload.tax)
+        ? payload.tax
+        : 0;
+    const deliveryFee =
+      typeof payload.deliveryFee === "number" &&
+      Number.isFinite(payload.deliveryFee)
+        ? payload.deliveryFee
+        : 0;
+    const tip =
+      typeof payload.tip === "number" && Number.isFinite(payload.tip)
+        ? payload.tip
+        : 0;
     const total =
       typeof payload.total === "number" && Number.isFinite(payload.total)
         ? payload.total
         : computedSubtotal;
 
-    const emailResults = await sendOrderEmails({
-      reference,
-      customerName: name,
-      customerEmail: payload.email?.trim() || undefined,
-      customerPhone: phone,
-      fulfillment: payload.fulfillment === "delivery" ? "delivery" : "pickup",
-      timing: payload.timing?.trim() || undefined,
-      deliveryAddress: payload.deliveryAddress?.trim() || undefined,
-      paymentMethod: payload.paymentMethod === "card" ? "card" : "counter",
-      items,
-      subtotal:
-        typeof payload.subtotal === "number"
-          ? payload.subtotal
-          : computedSubtotal,
-      tax: typeof payload.tax === "number" ? payload.tax : undefined,
-      deliveryFee:
-        typeof payload.deliveryFee === "number"
-          ? payload.deliveryFee
-          : undefined,
-      tip: typeof payload.tip === "number" ? payload.tip : undefined,
-      total,
-      kitchenNotes: payload.kitchenNotes?.trim() || undefined,
-      notes: payload.notes?.trim() || undefined,
-    });
+    const authHeader = request.headers.get("authorization") ?? "";
+    const bearerToken = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : undefined;
+
+    const customerEmail = payload.email?.trim() || "";
+    const fulfillment = payload.fulfillment === "delivery" ? "delivery" : "pickup";
+    const timing = payload.timing?.trim() || "ASAP (15–20 mins)";
+    const paymentMethod = payload.paymentMethod === "card" ? "card" : "counter";
+
+    const [orderSaved, emailResults] = await Promise.all([
+      customerEmail
+        ? createFirestoreOrder(
+            {
+              reference,
+              customerName: name,
+              customerEmail,
+              customerPhone: phone,
+              fulfillment,
+              timing,
+              deliveryAddress: payload.deliveryAddress?.trim() || "",
+              paymentMethod,
+              items,
+              subtotal,
+              tax,
+              deliveryFee,
+              tip,
+              total,
+              notes: payload.notes?.trim() || "",
+              userId: payload.userId?.trim() || "",
+            },
+            bearerToken
+          )
+        : Promise.resolve(false),
+      sendOrderEmails({
+        reference,
+        customerName: name,
+        customerEmail: customerEmail || undefined,
+        customerPhone: phone,
+        fulfillment,
+        timing,
+        deliveryAddress: payload.deliveryAddress?.trim() || undefined,
+        paymentMethod,
+        items,
+        subtotal,
+        tax,
+        deliveryFee,
+        tip,
+        total,
+        kitchenNotes: payload.kitchenNotes?.trim() || undefined,
+        notes: payload.notes?.trim() || undefined,
+      }),
+    ]);
 
     return Response.json(
       {
         ok: true,
         reference,
+        orderSaved,
         emailSent: emailResults.admin.sent,
         customerEmailSent: emailResults.customer.sent,
         message: `Thank you, ${name}! Pickup request ${reference} has been received. We'll reach out to ${phone} when your food is hot and ready.`,
