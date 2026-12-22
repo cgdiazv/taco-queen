@@ -1268,49 +1268,22 @@ export default function AdminDashboard() {
                 )}
 
                 <div className="mt-6 space-y-5">
-                  <div>
-                    <p className={LABEL_CLASS}>Environment</p>
-                    <div className="grid grid-cols-2 gap-3">
-                      {(["sandbox", "production"] as const).map((env) => (
-                        <button
-                          key={env}
-                          type="button"
-                          onClick={() =>
-                            setSquareSettings((prev) => ({
-                              ...prev,
-                              environment: env,
-                            }))
-                          }
-                          className={`rounded-none border py-3 font-display text-xs font-bold uppercase tracking-wider transition-colors ${
-                            squareSettings.environment === env
-                              ? "border-queen-pink bg-queen-pink text-white"
-                              : "border-queen-rose/50 bg-white text-queen-dark hover:border-queen-pink"
-                          }`}
-                        >
-                          {env === "sandbox"
-                            ? "Sandbox (Testing)"
-                            : "Production (Live)"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   {/* Primary OAuth Redirect CTA */}
-                  <div className="border border-queen-rose/40 bg-queen-blush/35 p-5">
-                    <p className="font-display text-sm font-bold text-queen-dark">
+                  <div className="border border-queen-rose/40 bg-queen-blush/35 p-6">
+                    <p className="font-display text-base font-bold text-queen-dark">
                       {squareSettings.connected
                         ? `Connected to ${squareSettings.merchantName}`
-                        : "Authorize Your Square Account"}
+                        : "Connect Your Square Account"}
                     </p>
-                    <p className="mt-1 text-xs leading-relaxed text-queen-muted">
+                    <p className="mt-1.5 text-sm leading-relaxed text-queen-muted">
                       {squareSettings.connected
-                        ? `Environment: ${squareSettings.environment}${squareSettings.locationId ? ` · Location ID: ${squareSettings.locationId}` : ""}`
-                        : "You will be redirected to Square to sign in and approve access for Taco Queen, then brought right back to this page."}
+                        ? "Your Taco Queen Square account is connected and ready to accept online payments and sync orders."
+                        : "Click below to sign in to your Square account and authorize Taco Queen. Once approved, you'll be redirected right back here."}
                     </p>
 
-                    <div className="mt-4 flex flex-wrap gap-3">
+                    <div className="mt-5 flex flex-wrap gap-3">
                       <a
-                        href={`/api/square/connect?env=${squareSettings.environment}`}
+                        href="/api/square/connect"
                         className="inline-flex items-center justify-center gap-2.5 rounded-none bg-queen-dark px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink"
                       >
                         <svg
@@ -1322,7 +1295,13 @@ export default function AdminDashboard() {
                           aria-hidden="true"
                         >
                           <rect width="18" height="18" x="3" y="3" />
-                          <rect width="6" height="6" x="9" y="9" fill="currentColor" />
+                          <rect
+                            width="6"
+                            height="6"
+                            x="9"
+                            y="9"
+                            fill="currentColor"
+                          />
                         </svg>
                         {squareSettings.connected
                           ? "Reconnect Square Account"
@@ -1337,7 +1316,7 @@ export default function AdminDashboard() {
                             disabled={squareTesting}
                             className="rounded-none border border-queen-dark/25 bg-white px-5 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink disabled:opacity-60"
                           >
-                            {squareTesting ? "Testing..." : "Verify Connection"}
+                            {squareTesting ? "Checking..." : "Verify Connection"}
                           </button>
                           <button
                             type="button"
@@ -1353,92 +1332,55 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                {/* Sync & Location Preferences */}
-                <form
-                  onSubmit={handleSaveSquareSettings}
-                  className="mt-6 space-y-4 border-t border-queen-rose/25 pt-6"
-                >
-                  <p className={LABEL_CLASS}>Location &amp; Sync Preferences</p>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="sq-merchant" className={LABEL_CLASS}>
-                        Merchant / Location Name
+                {/* Sync & Payment Preferences (shown once connected) */}
+                {squareSettings.connected && (
+                  <form
+                    onSubmit={handleSaveSquareSettings}
+                    className="mt-6 space-y-4 border-t border-queen-rose/25 pt-6"
+                  >
+                    <p className={LABEL_CLASS}>Store &amp; Payment Settings</p>
+                    <div className="space-y-3 pt-1">
+                      <label className="flex items-center gap-3 text-sm text-queen-dark">
+                        <input
+                          type="checkbox"
+                          checked={squareSettings.acceptOnlinePayments}
+                          onChange={(e) =>
+                            setSquareSettings((prev) => ({
+                              ...prev,
+                              acceptOnlinePayments: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 accent-queen-pink"
+                        />
+                        Accept online card, Apple Pay &amp; Google Pay via Square
                       </label>
-                      <input
-                        id="sq-merchant"
-                        type="text"
-                        value={squareSettings.merchantName}
-                        onChange={(e) =>
-                          setSquareSettings((prev) => ({
-                            ...prev,
-                            merchantName: e.target.value,
-                          }))
-                        }
-                        placeholder="Taco Queen — Houston"
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="sq-loc-id" className={LABEL_CLASS}>
-                        Square Location ID
+                      <label className="flex items-center gap-3 text-sm text-queen-dark">
+                        <input
+                          type="checkbox"
+                          checked={squareSettings.syncOrders}
+                          onChange={(e) =>
+                            setSquareSettings((prev) => ({
+                              ...prev,
+                              syncOrders: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 accent-queen-pink"
+                        />
+                        Sync website pickup &amp; delivery orders to Square POS
                       </label>
-                      <input
-                        id="sq-loc-id"
-                        type="text"
-                        value={squareSettings.locationId}
-                        onChange={(e) =>
-                          setSquareSettings((prev) => ({
-                            ...prev,
-                            locationId: e.target.value,
-                          }))
-                        }
-                        placeholder="Auto-filled after Connect"
-                        className={INPUT_CLASS}
-                      />
                     </div>
-                  </div>
 
-                  <div className="space-y-3 pt-1">
-                    <label className="flex items-center gap-3 text-sm text-queen-dark">
-                      <input
-                        type="checkbox"
-                        checked={squareSettings.acceptOnlinePayments}
-                        onChange={(e) =>
-                          setSquareSettings((prev) => ({
-                            ...prev,
-                            acceptOnlinePayments: e.target.checked,
-                          }))
-                        }
-                        className="h-4 w-4 accent-queen-pink"
-                      />
-                      Accept online card, Apple Pay &amp; Google Pay via Square
-                    </label>
-                    <label className="flex items-center gap-3 text-sm text-queen-dark">
-                      <input
-                        type="checkbox"
-                        checked={squareSettings.syncOrders}
-                        onChange={(e) =>
-                          setSquareSettings((prev) => ({
-                            ...prev,
-                            syncOrders: e.target.checked,
-                          }))
-                        }
-                        className="h-4 w-4 accent-queen-pink"
-                      />
-                      Sync website pickup &amp; delivery orders to Square POS
-                    </label>
-                  </div>
-
-                  <div className="pt-1">
-                    <button
-                      type="submit"
-                      disabled={squareSaving}
-                      className="rounded-none bg-queen-pink px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:opacity-60"
-                    >
-                      {squareSaving ? "Saving..." : "Save Preferences"}
-                    </button>
-                  </div>
-                </form>
+                    <div className="pt-1">
+                      <button
+                        type="submit"
+                        disabled={squareSaving}
+                        className="rounded-none bg-queen-pink px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:opacity-60"
+                      >
+                        {squareSaving ? "Saving..." : "Save Settings"}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {discoveredLocations.length > 0 && (
                   <div className="mt-6 border-t border-queen-rose/25 pt-5">
