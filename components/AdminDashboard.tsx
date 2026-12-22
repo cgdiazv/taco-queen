@@ -53,6 +53,68 @@ interface AdminCustomer {
   updatedFormatted: string;
 }
 
+interface AdminCustomerApiItem {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  userId: string;
+  squareCustomerId: string;
+  source: "website" | "square_pos" | "both";
+  orderCount: number;
+  totalSpent: number;
+  notes: string;
+  lastOrderAtIso: string | null;
+  updatedAtIso: string | null;
+}
+
+function formatIsoDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function mapApiCustomer(c: AdminCustomerApiItem): AdminCustomer {
+  return {
+    id: c.id,
+    name: c.name || "Guest",
+    email: c.email || "",
+    phone: c.phone || "",
+    userId: c.userId || "",
+    squareCustomerId: c.squareCustomerId || "",
+    source:
+      c.source === "square_pos" || c.source === "both" ? c.source : "website",
+    orderCount: typeof c.orderCount === "number" ? c.orderCount : 0,
+    totalSpent: typeof c.totalSpent === "number" ? c.totalSpent : 0,
+    notes: c.notes || "",
+    lastOrderFormatted: formatIsoDate(c.lastOrderAtIso),
+    updatedFormatted: formatIsoDate(c.updatedAtIso),
+  };
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
+  const raw = await response.text();
+  if (!raw.trim()) {
+    throw new Error(
+      `Server returned HTTP ${response.status} with an empty response. Check Vercel/server logs or redeploy.`
+    );
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(
+      `Server returned HTTP ${response.status} (non-JSON response).`
+    );
+  }
+}
+
 interface AdminOrder {
   id: string;
   reference: string;
@@ -63,15 +125,24 @@ interface AdminOrder {
   timing: string;
   deliveryAddress?: string;
   paymentMethod: "counter" | "card";
+  paymentMethodTitle?: string;
+  shippingMethodTitle?: string;
   status: OrderStatus;
   items: OrderLineItem[];
   subtotal: number;
   tax: number;
   deliveryFee: number;
   tip: number;
+  cartDiscountAmount?: number;
+  discountAmount?: number;
+  refundAmount?: number;
+  couponCode?: string;
   total: number;
   notes?: string;
   userId?: string;
+  billingCompany?: string;
+  billingFullAddress?: string;
+  shippingFullAddress?: string;
   dateFormatted: string;
 }
 
@@ -339,6 +410,30 @@ export default function AdminDashboard() {
                 ? rawStatus
                 : "Preparing";
 
+            const billingParts = [
+              typeof d.billingAddress === "string" ? d.billingAddress : "",
+              [
+                typeof d.billingCity === "string" ? d.billingCity : "",
+                typeof d.billingState === "string" ? d.billingState : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+              typeof d.billingPostcode === "string" ? d.billingPostcode : "",
+              typeof d.billingCountry === "string" ? d.billingCountry : "",
+            ].filter(Boolean);
+
+            const shippingParts = [
+              typeof d.shippingAddress === "string" ? d.shippingAddress : "",
+              [
+                typeof d.shippingCity === "string" ? d.shippingCity : "",
+                typeof d.shippingState === "string" ? d.shippingState : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+              typeof d.shippingPostcode === "string" ? d.shippingPostcode : "",
+              typeof d.shippingCountry === "string" ? d.shippingCountry : "",
+            ].filter(Boolean);
+
             return {
               id: docSnap.id,
               reference: String(d.reference ?? docSnap.id),
@@ -352,6 +447,15 @@ export default function AdminDashboard() {
                   ? d.deliveryAddress
                   : undefined,
               paymentMethod: d.paymentMethod === "card" ? "card" : "counter",
+              paymentMethodTitle:
+                typeof d.paymentMethodTitle === "string" && d.paymentMethodTitle
+                  ? d.paymentMethodTitle
+                  : undefined,
+              shippingMethodTitle:
+                typeof d.shippingMethodTitle === "string" &&
+                d.shippingMethodTitle
+                  ? d.shippingMethodTitle
+                  : undefined,
               status,
               items: Array.isArray(d.items)
                 ? (d.items as OrderLineItem[])
@@ -361,11 +465,38 @@ export default function AdminDashboard() {
               deliveryFee:
                 typeof d.deliveryFee === "number" ? d.deliveryFee : 0,
               tip: typeof d.tip === "number" ? d.tip : 0,
+              cartDiscountAmount:
+                typeof d.cartDiscountAmount === "number" &&
+                d.cartDiscountAmount > 0
+                  ? d.cartDiscountAmount
+                  : undefined,
+              discountAmount:
+                typeof d.discountAmount === "number" && d.discountAmount > 0
+                  ? d.discountAmount
+                  : undefined,
+              refundAmount:
+                typeof d.refundAmount === "number" && d.refundAmount > 0
+                  ? d.refundAmount
+                  : undefined,
+              couponCode:
+                typeof d.couponCode === "string" && d.couponCode
+                  ? d.couponCode
+                  : undefined,
               total: typeof d.total === "number" ? d.total : 0,
               notes:
                 typeof d.notes === "string" && d.notes ? d.notes : undefined,
               userId:
                 typeof d.userId === "string" && d.userId ? d.userId : undefined,
+              billingCompany:
+                typeof d.billingCompany === "string" && d.billingCompany
+                  ? d.billingCompany
+                  : undefined,
+              billingFullAddress:
+                billingParts.length > 0 ? billingParts.join(" · ") : undefined,
+              shippingFullAddress:
+                shippingParts.length > 0
+                  ? shippingParts.join(" · ")
+                  : undefined,
               dateFormatted: formatOrderDate(
                 d.createdAt as Timestamp | undefined
               ),
@@ -381,6 +512,39 @@ export default function AdminDashboard() {
           setOrdersLoading(false);
         }
       );
+
+      // Load customers via server-side Admin SDK endpoint (works even before
+      // Firestore client rules are re-published) and also attach live snapshot.
+      let loadedCustomersFromApi = false;
+      try {
+        const idToken = await activeUser.getIdToken();
+        const res = await fetch("/api/admin/customers", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const payload = await readJsonResponse<{
+          customers?: AdminCustomerApiItem[];
+          error?: string;
+        }>(res);
+        if (!res.ok) {
+          throw new Error(payload.error || "Failed to load customers.");
+        }
+        if (isMounted && Array.isArray(payload.customers)) {
+          setCustomers(payload.customers.map(mapApiCustomer));
+          setCustomersError(null);
+          setCustomersLoading(false);
+          loadedCustomersFromApi = true;
+        }
+      } catch (err) {
+        if (isMounted) {
+          setCustomersError(
+            err instanceof Error ? err.message : "Failed to load customers."
+          );
+          setCustomersLoading(false);
+        }
+      }
+
+      if (!isMounted) return;
 
       const customersQuery = query(
         collection(activeDb, "customers"),
@@ -438,8 +602,12 @@ export default function AdminDashboard() {
         },
         (err) => {
           if (!isMounted) return;
-          setCustomersError(formatFirebaseError(err));
-          setCustomersLoading(false);
+          // If server API already loaded customers cleanly, don't clobber with
+          // a client-side permission error while Firestore rules propagate.
+          if (!loadedCustomersFromApi) {
+            setCustomersError(formatFirebaseError(err));
+            setCustomersLoading(false);
+          }
         }
       );
 
@@ -508,6 +676,7 @@ export default function AdminDashboard() {
         !q ||
         order.reference.toLowerCase().includes(q) ||
         order.customerName.toLowerCase().includes(q) ||
+        order.customerEmail.toLowerCase().includes(q) ||
         order.customerPhone.toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
@@ -621,12 +790,17 @@ export default function AdminDashboard() {
         },
         body: JSON.stringify({ action: "sync-square" }),
       });
-      const data = (await response.json()) as {
+      const data = await readJsonResponse<{
+        customers?: AdminCustomerApiItem[];
         message?: string;
         error?: string;
-      };
+      }>(response);
       if (!response.ok) {
         throw new Error(data.error || "Failed to sync customers with Square.");
+      }
+      if (Array.isArray(data.customers)) {
+        setCustomers(data.customers.map(mapApiCustomer));
+        setCustomersError(null);
       }
       setCustomersFeedback({
         type: "success",
@@ -659,12 +833,17 @@ export default function AdminDashboard() {
         },
         body: JSON.stringify({ action: "backfill-orders" }),
       });
-      const data = (await response.json()) as {
+      const data = await readJsonResponse<{
+        customers?: AdminCustomerApiItem[];
         message?: string;
         error?: string;
-      };
+      }>(response);
       if (!response.ok) {
         throw new Error(data.error || "Failed to import customers from orders.");
+      }
+      if (Array.isArray(data.customers)) {
+        setCustomers(data.customers.map(mapApiCustomer));
+        setCustomersError(null);
       }
       setCustomersFeedback({
         type: "success",
@@ -1536,6 +1715,11 @@ export default function AdminDashboard() {
                                           >
                                             <span>
                                               {item.quantity} × {item.name}
+                                              {item.sku ? (
+                                                <span className="ml-1.5 text-xs text-queen-muted">
+                                                  ({item.sku})
+                                                </span>
+                                              ) : null}
                                             </span>
                                             <span className="font-semibold">
                                               {formatPrice(
@@ -1558,7 +1742,7 @@ export default function AdminDashboard() {
                                         </div>
                                         {order.deliveryFee > 0 && (
                                           <div className="flex justify-between">
-                                            <span>Delivery Fee</span>
+                                            <span>Delivery / Shipping</span>
                                             <span>
                                               {formatPrice(order.deliveryFee)}
                                             </span>
@@ -1572,6 +1756,35 @@ export default function AdminDashboard() {
                                             </span>
                                           </div>
                                         )}
+                                        {order.cartDiscountAmount && (
+                                          <div className="flex justify-between text-emerald-700">
+                                            <span>Cart Discount</span>
+                                            <span>
+                                              -{formatPrice(order.cartDiscountAmount)}
+                                            </span>
+                                          </div>
+                                        )}
+                                        {order.discountAmount && (
+                                          <div className="flex justify-between text-emerald-700">
+                                            <span>
+                                              Discount
+                                              {order.couponCode
+                                                ? ` (${order.couponCode})`
+                                                : ""}
+                                            </span>
+                                            <span>
+                                              -{formatPrice(order.discountAmount)}
+                                            </span>
+                                          </div>
+                                        )}
+                                        {order.refundAmount && (
+                                          <div className="flex justify-between text-rose-700">
+                                            <span>Refunded</span>
+                                            <span>
+                                              -{formatPrice(order.refundAmount)}
+                                            </span>
+                                          </div>
+                                        )}
                                       </div>
                                     </div>
 
@@ -1582,26 +1795,56 @@ export default function AdminDashboard() {
                                       <p className="text-queen-dark">
                                         <strong>Name:</strong>{" "}
                                         {order.customerName}
+                                        {order.billingCompany
+                                          ? ` (${order.billingCompany})`
+                                          : ""}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Phone:</strong>{" "}
-                                        <a
-                                          href={`tel:${order.customerPhone.replace(/[^\d+]/g, "")}`}
-                                          className="text-queen-pink hover:underline"
-                                        >
-                                          {order.customerPhone}
-                                        </a>
+                                        {order.customerPhone ? (
+                                          <a
+                                            href={`tel:${order.customerPhone.replace(/[^\d+]/g, "")}`}
+                                            className="text-queen-pink hover:underline"
+                                          >
+                                            {order.customerPhone}
+                                          </a>
+                                        ) : (
+                                          <span className="text-queen-muted">
+                                            —
+                                          </span>
+                                        )}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Email:</strong>{" "}
-                                        {order.customerEmail}
+                                        {order.customerEmail || "—"}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Payment:</strong>{" "}
-                                        {order.paymentMethod === "card"
-                                          ? "Online Card / Wallet"
-                                          : "Pay at Pickup"}
+                                        {order.paymentMethodTitle ||
+                                          (order.paymentMethod === "card"
+                                            ? "Online Card / Wallet"
+                                            : "Pay at Pickup")}
                                       </p>
+                                      {order.shippingMethodTitle && (
+                                        <p className="text-queen-dark">
+                                          <strong>Shipping Method:</strong>{" "}
+                                          {order.shippingMethodTitle}
+                                        </p>
+                                      )}
+                                      {order.billingFullAddress && (
+                                        <p className="text-queen-dark">
+                                          <strong>Billing Address:</strong>{" "}
+                                          {order.billingFullAddress}
+                                        </p>
+                                      )}
+                                      {order.shippingFullAddress &&
+                                        order.shippingFullAddress !==
+                                          order.billingFullAddress && (
+                                          <p className="text-queen-dark">
+                                            <strong>Shipping Address:</strong>{" "}
+                                            {order.shippingFullAddress}
+                                          </p>
+                                        )}
                                       {order.deliveryAddress && (
                                         <p className="text-queen-dark">
                                           <strong>Delivery Address:</strong>{" "}

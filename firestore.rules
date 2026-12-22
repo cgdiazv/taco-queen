@@ -82,9 +82,22 @@ rules_version = '2';
 //   - createdAt: timestamp (required, immutable, recent on create)
 //   - updatedAt: timestamp (required, recent on create and update)
 //   - deliveryAddress: string (optional, 0-300 chars) - Delivery address (PII)
-//   - notes: string (optional, 0-500 chars) - Special instructions
+//   - notes: string (optional, 0-500 chars) - Special instructions / Customer Note
 //   - userId: string (optional, 0-128 chars, immutable; must match request.auth.uid
 //             when authenticated & non-empty, or be absent/empty when unauthenticated)
+//   - orderNumber: string (optional, 0-40 chars) - Legacy / POS numeric order number
+//   - source: string (optional, 'website' | 'woocommerce' | 'square_pos')
+//   - sourceStatus: string (optional, 0-60 chars) - Original imported status label
+//   - orderDate: string (optional, 0-40 chars) - Formatted order date string
+//   - billingFirstName, billingLastName, billingCompany, billingAddress,
+//     billingCity, billingState, billingPostcode, billingCountry (optional strings, PII)
+//   - shippingFirstName, shippingLastName, shippingAddress, shippingCity,
+//     shippingState, shippingPostcode, shippingCountry (optional strings, PII)
+//   - paymentMethodTitle: string (optional, 0-100 chars) - e.g. 'Credit Card'
+//   - shippingMethodTitle: string (optional, 0-120 chars) - e.g. 'Local Pickup (Taco Queen)'
+//   - shippingAmount, cartDiscountAmount, cartDiscountAmountIncTax,
+//     refundAmount, discountAmount, discountAmountTax: number (optional, >= 0)
+//   - couponCode: string (optional, 0-80 chars)
 //
 // Collection: customers
 // Document ID: {customerId}
@@ -329,12 +342,14 @@ service cloud.firestore {
 
     function isValidOrderItem(item) {
       return item is map &&
-        item.keys().hasOnly(['id', 'name', 'quantity', 'price']) &&
+        item.keys().hasOnly(['id', 'name', 'quantity', 'price', 'sku', 'itemNumber']) &&
         item.keys().hasAll(['id', 'name', 'quantity', 'price']) &&
         item.id is string && item.id.size() >= 1 && item.id.size() <= 100 &&
         item.name is string && item.name.size() >= 1 && item.name.size() <= 160 &&
         item.quantity is int && item.quantity >= 1 && item.quantity <= 100 &&
-        isValidPositiveAmount(item.price, 1000);
+        isValidPositiveAmount(item.price, 1000) &&
+        (!('sku' in item) || (item.sku is string && item.sku.size() <= 80)) &&
+        (!('itemNumber' in item) || (item.itemNumber is int && item.itemNumber >= 1 && item.itemNumber <= 1000));
     }
 
     function isValidOrder(data) {
@@ -364,7 +379,16 @@ service cloud.firestore {
           'fulfillment', 'timing', 'paymentMethod', 'status', 'items',
           'subtotal', 'tax', 'deliveryFee', 'tip', 'total',
           'createdAt', 'updatedAt',
-          'deliveryAddress', 'notes', 'userId'
+          'deliveryAddress', 'notes', 'userId',
+          'orderNumber', 'source', 'sourceStatus', 'orderDate',
+          'billingFirstName', 'billingLastName', 'billingCompany',
+          'billingAddress', 'billingCity', 'billingState',
+          'billingPostcode', 'billingCountry',
+          'shippingFirstName', 'shippingLastName', 'shippingAddress',
+          'shippingCity', 'shippingState', 'shippingPostcode', 'shippingCountry',
+          'paymentMethodTitle', 'shippingMethodTitle', 'shippingAmount',
+          'cartDiscountAmount', 'cartDiscountAmountIncTax', 'refundAmount',
+          'couponCode', 'discountAmount', 'discountAmountTax'
         ]) &&
         hasRequiredFields([
           'reference', 'customerName', 'customerEmail', 'customerPhone',
@@ -376,7 +400,7 @@ service cloud.firestore {
         validStringLength('customerName', 1, 120) &&
         validStringLength('customerEmail', 3, 254) &&
         isValidEmail(data.customerEmail) &&
-        validStringLength('customerPhone', 1, 30) &&
+        validStringLength('customerPhone', 0, 30) &&
         data.fulfillment is string &&
         data.fulfillment in ['pickup', 'delivery'] &&
         validStringLength('timing', 1, 60) &&
@@ -398,7 +422,35 @@ service cloud.firestore {
         data.updatedAt is timestamp &&
         isValidOptionalString('deliveryAddress', 0, 300) &&
         isValidOptionalString('notes', 0, 500) &&
-        isValidOptionalString('userId', 0, 128);
+        isValidOptionalString('userId', 0, 128) &&
+        isValidOptionalString('orderNumber', 0, 40) &&
+        (!('source' in data) || (data.source is string && data.source in ['website', 'woocommerce', 'square_pos'])) &&
+        isValidOptionalString('sourceStatus', 0, 60) &&
+        isValidOptionalString('orderDate', 0, 40) &&
+        isValidOptionalString('billingFirstName', 0, 100) &&
+        isValidOptionalString('billingLastName', 0, 100) &&
+        isValidOptionalString('billingCompany', 0, 120) &&
+        isValidOptionalString('billingAddress', 0, 200) &&
+        isValidOptionalString('billingCity', 0, 100) &&
+        isValidOptionalString('billingState', 0, 50) &&
+        isValidOptionalString('billingPostcode', 0, 30) &&
+        isValidOptionalString('billingCountry', 0, 20) &&
+        isValidOptionalString('shippingFirstName', 0, 100) &&
+        isValidOptionalString('shippingLastName', 0, 100) &&
+        isValidOptionalString('shippingAddress', 0, 200) &&
+        isValidOptionalString('shippingCity', 0, 100) &&
+        isValidOptionalString('shippingState', 0, 50) &&
+        isValidOptionalString('shippingPostcode', 0, 30) &&
+        isValidOptionalString('shippingCountry', 0, 20) &&
+        isValidOptionalString('paymentMethodTitle', 0, 100) &&
+        isValidOptionalString('shippingMethodTitle', 0, 120) &&
+        (!('shippingAmount' in data) || isValidNonNegativeAmount(data.shippingAmount, 1000)) &&
+        (!('cartDiscountAmount' in data) || isValidNonNegativeAmount(data.cartDiscountAmount, 10000)) &&
+        (!('cartDiscountAmountIncTax' in data) || isValidNonNegativeAmount(data.cartDiscountAmountIncTax, 10000)) &&
+        (!('refundAmount' in data) || isValidNonNegativeAmount(data.refundAmount, 15000)) &&
+        isValidOptionalString('couponCode', 0, 80) &&
+        (!('discountAmount' in data) || isValidNonNegativeAmount(data.discountAmount, 10000)) &&
+        (!('discountAmountTax' in data) || isValidNonNegativeAmount(data.discountAmountTax, 2000));
     }
 
     function isValidSquareSettings(data) {

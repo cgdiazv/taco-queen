@@ -352,6 +352,86 @@ export async function upsertCustomerFromOrder(
   }
 }
 
+export interface AdminCustomerDTO {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  userId: string;
+  squareCustomerId: string;
+  source: CustomerSource;
+  orderCount: number;
+  totalSpent: number;
+  notes: string;
+  lastOrderAtIso: string | null;
+  updatedAtIso: string | null;
+}
+
+export async function listCustomersForAdmin(): Promise<AdminCustomerDTO[]> {
+  const adminDb = getAdminDb();
+  if (!adminDb) {
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
+  }
+
+  const snap = await adminDb.collection(CUSTOMERS_COLLECTION).get();
+  const rows: Array<AdminCustomerDTO & { sortMs: number }> = snap.docs.map(
+    (docSnap) => {
+      const d = docSnap.data();
+      const rawSource = String(d.source ?? "website");
+      const source: CustomerSource =
+        rawSource === "square_pos" || rawSource === "both"
+          ? rawSource
+          : "website";
+
+      const lastOrderTs =
+        d.lastOrderAt instanceof Timestamp ? d.lastOrderAt : null;
+      const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt : null;
+
+      return {
+        id: docSnap.id,
+        name:
+          typeof d.name === "string" && d.name.trim() ? d.name.trim() : "Guest",
+        email: typeof d.email === "string" ? d.email : "",
+        phone: typeof d.phone === "string" ? d.phone : "",
+        userId: typeof d.userId === "string" ? d.userId : "",
+        squareCustomerId:
+          typeof d.squareCustomerId === "string" ? d.squareCustomerId : "",
+        source,
+        orderCount:
+          typeof d.orderCount === "number" && Number.isFinite(d.orderCount)
+            ? d.orderCount
+            : 0,
+        totalSpent:
+          typeof d.totalSpent === "number" && Number.isFinite(d.totalSpent)
+            ? d.totalSpent
+            : 0,
+        notes: typeof d.notes === "string" ? d.notes : "",
+        lastOrderAtIso: lastOrderTs ? lastOrderTs.toDate().toISOString() : null,
+        updatedAtIso: updatedTs ? updatedTs.toDate().toISOString() : null,
+        sortMs: lastOrderTs?.toMillis() ?? updatedTs?.toMillis() ?? 0,
+      };
+    }
+  );
+
+  rows.sort((a, b) => b.sortMs - a.sortMs);
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    userId: row.userId,
+    squareCustomerId: row.squareCustomerId,
+    source: row.source,
+    orderCount: row.orderCount,
+    totalSpent: row.totalSpent,
+    notes: row.notes,
+    lastOrderAtIso: row.lastOrderAtIso,
+    updatedAtIso: row.updatedAtIso,
+  }));
+}
+
 export interface BackfillResult {
   ordersScanned: number;
   customersCreated: number;
@@ -361,10 +441,35 @@ export interface BackfillResult {
 export async function backfillCustomersFromOrders(): Promise<BackfillResult> {
   const adminDb = getAdminDb();
   if (!adminDb) {
-    throw new Error("Firebase Admin SDK is not configured on this server.");
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
   }
 
-  const ordersSnap = await adminDb.collection("orders").get();
+  const [ordersSnap, existingCustomersSnap] = await Promise.all([
+    adminDb.collection("orders").get(),
+    adminDb.collection(CUSTOMERS_COLLECTION).get(),
+  ]);
+
+  const byEmail = new Map<
+    string,
+    FirebaseFirestore.QueryDocumentSnapshot
+  >();
+  const byPhone = new Map<
+    string,
+    FirebaseFirestore.QueryDocumentSnapshot
+  >();
+
+  for (const docSnap of existingCustomersSnap.docs) {
+    const d = docSnap.data();
+    const em = normalizeEmail(typeof d.email === "string" ? d.email : "");
+    const ph =
+      typeof d.phoneNormalized === "string"
+        ? d.phoneNormalized
+        : normalizePhone(typeof d.phone === "string" ? d.phone : "");
+    if (em && !byEmail.has(em)) byEmail.set(em, docSnap);
+    if (ph && !byPhone.has(ph)) byPhone.set(ph, docSnap);
+  }
 
   interface AggregatedOrderCustomer {
     name: string;
@@ -435,16 +540,25 @@ export async function backfillCustomersFromOrders(): Promise<BackfillResult> {
 
   let customersCreated = 0;
   let customersUpdated = 0;
+  let batch = adminDb.batch();
+  let opsInBatch = 0;
+
+  async function flushBatch() {
+    if (opsInBatch === 0) return;
+    await batch.commit();
+    batch = adminDb!.batch();
+    opsInBatch = 0;
+  }
 
   for (const agg of grouped.values()) {
-    const existingDoc = await findExistingCustomerDoc({
-      email: agg.email,
-      phoneNormalized: agg.phoneNormalized,
-    });
+    const existingDoc =
+      (agg.email ? byEmail.get(agg.email) : undefined) ??
+      (agg.phoneNormalized ? byPhone.get(agg.phoneNormalized) : undefined);
 
     if (existingDoc) {
       const existingData = existingDoc.data();
-      await existingDoc.ref.set(
+      batch.set(
+        existingDoc.ref,
         {
           name: agg.name || existingData?.name || "Guest",
           email: agg.email || existingData?.email || "",
@@ -468,7 +582,7 @@ export async function backfillCustomersFromOrders(): Promise<BackfillResult> {
       customersUpdated += 1;
     } else {
       const ref = adminDb.collection(CUSTOMERS_COLLECTION).doc();
-      await ref.set({
+      batch.set(ref, {
         name: agg.name,
         email: agg.email,
         phone: agg.phone,
@@ -485,7 +599,14 @@ export async function backfillCustomersFromOrders(): Promise<BackfillResult> {
       });
       customersCreated += 1;
     }
+
+    opsInBatch += 1;
+    if (opsInBatch >= 400) {
+      await flushBatch();
+    }
   }
+
+  await flushBatch();
 
   return {
     ordersScanned: ordersSnap.size,

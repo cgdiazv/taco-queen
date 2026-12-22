@@ -3,6 +3,7 @@ import { siteConfig } from "@/data/site";
 import { upsertCustomerFromOrder } from "@/lib/customer-store";
 import { createFirestoreOrder } from "@/lib/firestore-rest";
 import { sendCateringEmails, sendOrderEmails } from "@/lib/order-email";
+import { getNextOrderNumber } from "@/lib/order-sequence";
 
 interface OrderItemPayload {
   id: string;
@@ -85,7 +86,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const reference = `TQ-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    const reference = await getNextOrderNumber();
     const items = payload.items;
     const computedSubtotal = items.reduce(
       (sum, item) => sum + item.price * item.quantity,
@@ -128,6 +129,8 @@ export async function POST(request: Request) {
         ? createFirestoreOrder(
             {
               reference,
+              orderNumber: reference,
+              source: "website",
               customerName: name,
               customerEmail,
               customerPhone: phone,
@@ -135,6 +138,12 @@ export async function POST(request: Request) {
               timing,
               deliveryAddress: payload.deliveryAddress?.trim() || "",
               paymentMethod,
+              paymentMethodTitle:
+                paymentMethod === "card" ? "Credit Card" : "Pay at Pickup",
+              shippingMethodTitle:
+                fulfillment === "pickup"
+                  ? "Local Pickup (Taco Queen)"
+                  : "Local Delivery (Taco Queen)",
               items,
               subtotal,
               tax,
