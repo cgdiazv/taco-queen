@@ -31,7 +31,7 @@ import {
 } from "@/data/menu";
 import { db } from "@/lib/firebase";
 
-const ADMIN_EMAILS = new Set(["info@tacosqueens.com", "cgdiazv@gmail.com"]);
+const ADMIN_EMAILS = new Set(["info@tacoqueens.com", "cgdiazv@gmail.com"]);
 
 type AdminSection = "orders" | "products" | "media" | "square";
 type StatusFilter = "All" | OrderStatus;

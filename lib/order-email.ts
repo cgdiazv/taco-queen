@@ -54,7 +54,7 @@ export interface DualEmailResult {
 }
 
 const DEFAULT_SENDER_EMAIL = "notifications@indevasa.com";
-const DEFAULT_ADMIN_EMAIL = "info@tacosqueens.com";
+const DEFAULT_ADMIN_EMAIL = "info@tacoqueens.com";
 
 function escapeHtml(value: string): string {
   return value

@@ -14,7 +14,7 @@ import {
 } from "@/data/menu";
 import { db } from "@/lib/firebase";
 
-const ADMIN_EMAILS = new Set(["info@tacosqueens.com", "cgdiazv@gmail.com"]);
+const ADMIN_EMAILS = new Set(["info@tacoqueens.com", "cgdiazv@gmail.com"]);
 
 const AVAILABLE_PRODUCT_IMAGES = [
   "/products/tres-tacos.webp",
