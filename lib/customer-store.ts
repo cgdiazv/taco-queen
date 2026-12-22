@@ -615,6 +615,26 @@ export async function backfillCustomersFromOrders(): Promise<BackfillResult> {
   };
 }
 
+export async function updateCustomerNotes(
+  customerId: string,
+  notes: string
+): Promise<void> {
+  const adminDb = getAdminDb();
+  if (!adminDb) {
+    throw new Error(
+      "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables."
+    );
+  }
+
+  await adminDb.collection(CUSTOMERS_COLLECTION).doc(customerId).set(
+    {
+      notes,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
 export interface SquareCustomerSyncResult {
   pulledFromSquare: number;
   createdInFirestore: number;

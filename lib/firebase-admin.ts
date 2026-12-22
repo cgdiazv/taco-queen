@@ -6,7 +6,6 @@ import {
   type App,
   type ServiceAccount,
 } from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 
 function parseServiceAccountFromEnv(): ServiceAccount | null {
@@ -60,7 +59,6 @@ export function isFirebaseAdminConfigured(): boolean {
 
 let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
-let cachedAuth: Auth | null = null;
 
 function getAdminApp(): App | null {
   if (cachedApp) return cachedApp;
@@ -93,12 +91,4 @@ export function getAdminDb(): Firestore | null {
   if (!app) return null;
   cachedDb = getFirestore(app);
   return cachedDb;
-}
-
-export function getAdminAuth(): Auth | null {
-  if (cachedAuth) return cachedAuth;
-  const app = getAdminApp();
-  if (!app) return null;
-  cachedAuth = getAuth(app);
-  return cachedAuth;
 }

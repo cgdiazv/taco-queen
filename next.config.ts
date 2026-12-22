@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
   },
+  serverExternalPackages: ["firebase-admin", "@google-cloud/firestore"],
   cacheComponents: true,
   partialPrefetching: true,
   images: {

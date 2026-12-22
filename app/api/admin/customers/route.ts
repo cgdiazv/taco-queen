@@ -1,15 +1,16 @@
-import { FieldValue } from "firebase-admin/firestore";
 import { NextRequest } from "next/server";
-import {
-  backfillCustomersFromOrders,
-  listCustomersForAdmin,
-  syncCustomersWithSquare,
-} from "@/lib/customer-store";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 
 export const maxDuration = 60;
 
 const ADMIN_EMAILS = new Set(["info@tacoqueens.com", "cgdiazv@gmail.com"]);
+
+interface IdentityToolkitUser {
+  localId?: string;
+  email?: string;
+  emailVerified?: boolean;
+  customAttributes?: string;
+  disabled?: boolean;
+}
 
 async function verifyAdminRequest(
   request: NextRequest
@@ -25,34 +26,74 @@ async function verifyAdminRequest(
     return { ok: false, status: 401, error: "Missing authorization token." };
   }
 
-  const adminAuth = getAdminAuth();
-  if (!adminAuth) {
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim();
+  if (!apiKey) {
     return {
       ok: false,
       status: 500,
-      error:
-        "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables.",
+      error: "Server is missing NEXT_PUBLIC_FIREBASE_API_KEY.",
     };
   }
 
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
-    const email = (decoded.email ?? "").toLowerCase();
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+        cache: "no-store",
+      }
+    );
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: 401,
+        error:
+          "Invalid or expired admin session. Please refresh and sign in again.",
+      };
+    }
+
+    const payload = (await res.json()) as { users?: IdentityToolkitUser[] };
+    const user = payload.users?.[0];
+    if (!user?.localId || user.disabled) {
+      return {
+        ok: false,
+        status: 401,
+        error: "Invalid or disabled admin account.",
+      };
+    }
+
+    let hasAdminClaim = false;
+    if (user.customAttributes) {
+      try {
+        const claims = JSON.parse(user.customAttributes) as {
+          admin?: boolean;
+        };
+        hasAdminClaim = claims.admin === true;
+      } catch {
+        hasAdminClaim = false;
+      }
+    }
+
+    const email = (user.email ?? "").toLowerCase();
     const isAdmin =
-      decoded.admin === true ||
-      (decoded.email_verified === true && ADMIN_EMAILS.has(email));
+      hasAdminClaim || (user.emailVerified === true && ADMIN_EMAILS.has(email));
 
     if (!isAdmin) {
       return { ok: false, status: 403, error: "Admin access required." };
     }
 
-    return { ok: true, uid: decoded.uid };
-  } catch {
+    return { ok: true, uid: user.localId };
+  } catch (err) {
     return {
       ok: false,
-      status: 401,
+      status: 500,
       error:
-        "Invalid or expired admin session. Please refresh and sign in again.",
+        err instanceof Error
+          ? `Failed to verify admin session: ${err.message}`
+          : "Failed to verify admin session.",
     };
   }
 }
@@ -67,6 +108,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const { listCustomersForAdmin } = await import("@/lib/customer-store");
     const customers = await listCustomersForAdmin();
     return Response.json({ ok: true, customers });
   } catch (err) {
@@ -106,6 +148,13 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const {
+      backfillCustomersFromOrders,
+      listCustomersForAdmin,
+      syncCustomersWithSquare,
+      updateCustomerNotes,
+    } = await import("@/lib/customer-store");
 
     if (body.action === "sync-square") {
       try {
@@ -171,25 +220,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const adminDb = getAdminDb();
-      if (!adminDb) {
-        return Response.json(
-          {
-            error:
-              "Firebase Admin SDK is not configured on this server. Add FIREBASE_SERVICE_ACCOUNT_KEY to your environment variables.",
-          },
-          { status: 500 }
-        );
-      }
-
-      await adminDb.collection("customers").doc(customerId).set(
-        {
-          notes,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-
+      await updateCustomerNotes(customerId, notes);
       return Response.json({ ok: true, customerId, notes });
     }
 
