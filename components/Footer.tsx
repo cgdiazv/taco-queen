@@ -14,12 +14,10 @@ const LEFT_LINKS = [
   { label: "Home", href: "/" },
   { label: "Menu", href: "/menu" },
   { label: "My Taco Queen", href: "/account" },
-  { label: "Location", href: "/#visit" },
 ];
 
 const RIGHT_LINKS = [
-  { label: "About", href: "/#story" },
-  { label: "Blog", href: "/#story" },
+  { label: "Location", href: "/#visit" },
   { label: "Catering Inquiry", href: "/#story", isCateringModal: true },
   { label: "Refunds & Returns", href: "/refunds-and-returns" },
 ];
