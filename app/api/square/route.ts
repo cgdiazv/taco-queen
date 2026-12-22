@@ -1,3 +1,5 @@
+import { NextRequest, NextResponse } from "next/server";
+
 interface SquareLocation {
   id: string;
   name?: string;
@@ -9,30 +11,66 @@ interface SquareLocation {
   };
 }
 
+interface StoredOAuthConnection {
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
+  merchantId?: string;
+  locationId?: string;
+  merchantName?: string;
+  environment?: "sandbox" | "production";
+}
+
 function getSquareBaseUrl(environment: string): string {
   return environment === "production"
     ? "https://connect.squareup.com"
     : "https://connect.squareupsandbox.com";
 }
 
-export async function GET() {
-  const accessToken = process.env.SQUARE_ACCESS_TOKEN?.trim();
+function readOAuthCookie(request: NextRequest): StoredOAuthConnection | null {
+  const raw = request.cookies.get("square_oauth_connection")?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredOAuthConnection;
+  } catch {
+    return null;
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const oauth = readOAuthCookie(request);
+  const appId =
+    process.env.SQUARE_APP_ID?.trim() ||
+    process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() ||
+    "";
+  const appSecret = process.env.SQUARE_APP_SECRET?.trim() || "";
+  const staticToken = process.env.SQUARE_ACCESS_TOKEN?.trim() || "";
+
   const environment =
-    process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production"
+    oauth?.environment ??
+    (process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production"
       ? "production"
-      : "sandbox";
-  const configuredLocationId = process.env.SQUARE_LOCATION_ID?.trim() || "";
-  const configuredAppId = process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() || "";
+      : "sandbox");
+
+  const redirectUri =
+    process.env.SQUARE_REDIRECT_URI?.trim() ||
+    `${request.nextUrl.origin}/api/square/callback`;
 
   return Response.json({
-    hasServerToken: Boolean(accessToken),
+    oauthReady: Boolean(appId && appSecret),
+    hasAppId: Boolean(appId),
+    hasAppSecret: Boolean(appSecret),
+    hasServerToken: Boolean(oauth?.accessToken || staticToken),
+    oauthConnected: Boolean(oauth?.accessToken),
     environment,
-    configuredLocationId,
-    configuredAppId,
+    merchantId: oauth?.merchantId || "",
+    merchantName: oauth?.merchantName || "",
+    locationId: oauth?.locationId || process.env.SQUARE_LOCATION_ID?.trim() || "",
+    redirectUri,
   });
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   let body: { environment?: string } = {};
   try {
     body = (await request.json()) as { environment?: string };
@@ -40,13 +78,17 @@ export async function POST(request: Request) {
     body = {};
   }
 
-  const accessToken = process.env.SQUARE_ACCESS_TOKEN?.trim();
+  const oauth = readOAuthCookie(request);
+  const accessToken =
+    oauth?.accessToken?.trim() || process.env.SQUARE_ACCESS_TOKEN?.trim() || "";
+
   const environment =
-    body.environment === "production" ||
+    oauth?.environment ||
+    (body.environment === "production" ||
     (!body.environment &&
       process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production")
       ? "production"
-      : "sandbox";
+      : "sandbox");
 
   if (!accessToken) {
     return Response.json(
@@ -54,7 +96,7 @@ export async function POST(request: Request) {
         connected: false,
         environment,
         error:
-          "SQUARE_ACCESS_TOKEN is not set in .env.local yet. Add your Square Access Token to .env.local and restart the server to test live API connectivity.",
+          "No Square connection token found yet. Click 'Connect with Square' to authorize your Square account.",
       },
       { status: 400 }
     );
@@ -112,4 +154,39 @@ export async function POST(request: Request) {
       { status: 502 }
     );
   }
+}
+
+export async function DELETE(request: NextRequest) {
+  const oauth = readOAuthCookie(request);
+  const appId =
+    process.env.SQUARE_APP_ID?.trim() ||
+    process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() ||
+    "";
+  const appSecret = process.env.SQUARE_APP_SECRET?.trim() || "";
+
+  if (oauth?.accessToken && appId && appSecret) {
+    const baseUrl = getSquareBaseUrl(oauth.environment || "sandbox");
+    try {
+      await fetch(`${baseUrl}/oauth2/revoke`, {
+        method: "POST",
+        headers: {
+          Authorization: `Client ${appSecret}`,
+          "Content-Type": "application/json",
+          "Square-Version": "2025-01-23",
+        },
+        body: JSON.stringify({
+          client_id: appId,
+          access_token: oauth.accessToken,
+        }),
+      });
+    } catch {
+      // Clear local cookie even if remote revoke fails
+    }
+  }
+
+  const response = NextResponse.json({ disconnected: true });
+  response.cookies.delete("square_oauth_connection");
+  response.cookies.delete("square_oauth_state");
+  response.cookies.delete("square_oauth_env");
+  return response;
 }

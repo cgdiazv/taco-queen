@@ -120,6 +120,58 @@ function getStatusClasses(status: OrderStatus): string {
   }
 }
 
+function getInitialSquareCallback(): {
+  section: AdminSection;
+  feedback: { type: "success" | "error"; message: string } | null;
+  connectedSettings: SquareSettings | null;
+} {
+  if (typeof window === "undefined") {
+    return { section: "orders", feedback: null, connectedSettings: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const section: AdminSection =
+    params.get("section") === "square" ? "square" : "orders";
+  const squareResult = params.get("square");
+
+  if (squareResult === "connected") {
+    const envParam =
+      params.get("env") === "production" ? "production" : "sandbox";
+    const appIdParam = params.get("appId") || "";
+    const locationIdParam = params.get("locationId") || "";
+    const merchantParam = params.get("merchant") || "Taco Queen";
+    return {
+      section: "square",
+      connectedSettings: {
+        connected: true,
+        environment: envParam,
+        applicationId: appIdParam,
+        locationId: locationIdParam,
+        merchantName: merchantParam,
+        syncOrders: true,
+        acceptOnlinePayments: true,
+      },
+      feedback: {
+        type: "success",
+        message: `Connected to Square (${envParam}) as ${merchantParam}${locationIdParam ? ` · Location ${locationIdParam}` : ""}.`,
+      },
+    };
+  }
+
+  if (squareResult === "error") {
+    return {
+      section: "square",
+      connectedSettings: null,
+      feedback: {
+        type: "error",
+        message:
+          params.get("message") || "Square connection could not be completed.",
+      },
+    };
+  }
+
+  return { section, feedback: null, connectedSettings: null };
+}
+
 export default function AdminDashboard() {
   const {
     firebaseUser,
@@ -130,7 +182,10 @@ export default function AdminDashboard() {
     signOut,
   } = useAuth();
 
-  const [activeSection, setActiveSection] = useState<AdminSection>("orders");
+  const [initialOAuth] = useState(getInitialSquareCallback);
+  const [activeSection, setActiveSection] = useState<AdminSection>(
+    initialOAuth.section
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Admin Login Form
@@ -151,9 +206,16 @@ export default function AdminDashboard() {
 
   // Square Integration State
   const [squareSettings, setSquareSettings] = useState<SquareSettings>(
-    DEFAULT_SQUARE_SETTINGS
+    initialOAuth.connectedSettings ?? DEFAULT_SQUARE_SETTINGS
   );
-  const [hasServerToken, setHasServerToken] = useState<boolean | null>(null);
+  const [squareOAuthInfo, setSquareOAuthInfo] = useState<{
+    oauthReady: boolean;
+    hasAppId: boolean;
+    hasAppSecret: boolean;
+    hasServerToken: boolean;
+    redirectUri: string;
+  } | null>(null);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
   const [squareSaving, setSquareSaving] = useState(false);
   const [squareTesting, setSquareTesting] = useState(false);
   const [discoveredLocations, setDiscoveredLocations] = useState<
@@ -162,7 +224,7 @@ export default function AdminDashboard() {
   const [squareFeedback, setSquareFeedback] = useState<{
     type: "success" | "error";
     message: string;
-  } | null>(null);
+  } | null>(initialOAuth.feedback);
 
   const isMatchingAdminEmail = Boolean(
     firebaseUser?.email && ADMIN_EMAILS.has(firebaseUser.email.toLowerCase())
@@ -260,20 +322,53 @@ export default function AdminDashboard() {
 
     fetch("/api/square")
       .then((res) => res.json())
-      .then((data: { hasServerToken?: boolean }) => {
-        if (!isMounted) return;
-        setHasServerToken(Boolean(data.hasServerToken));
-      })
+      .then(
+        (data: {
+          oauthReady?: boolean;
+          hasAppId?: boolean;
+          hasAppSecret?: boolean;
+          hasServerToken?: boolean;
+          redirectUri?: string;
+        }) => {
+          if (!isMounted) return;
+          setSquareOAuthInfo({
+            oauthReady: Boolean(data.oauthReady),
+            hasAppId: Boolean(data.hasAppId),
+            hasAppSecret: Boolean(data.hasAppSecret),
+            hasServerToken: Boolean(data.hasServerToken),
+            redirectUri: data.redirectUri || "",
+          });
+        }
+      )
       .catch(() => {
-        if (isMounted) setHasServerToken(false);
+        if (isMounted) {
+          setSquareOAuthInfo({
+            oauthReady: false,
+            hasAppId: false,
+            hasAppSecret: false,
+            hasServerToken: false,
+            redirectUri: "",
+          });
+        }
       });
+
+    // Persist OAuth callback result to Firestore and clean URL query params
+    if (initialOAuth.connectedSettings) {
+      void setDoc(doc(db, "settings", "square"), {
+        ...initialOAuth.connectedSettings,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (window.location.search) {
+      window.history.replaceState({}, "", "/admin");
+    }
 
     return () => {
       isMounted = false;
       unsubOrders();
       unsubSquare();
     };
-  }, [isAdminUser]);
+  }, [isAdminUser, initialOAuth.connectedSettings]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -401,7 +496,9 @@ export default function AdminDashboard() {
       }
 
       setDiscoveredLocations(data.locations ?? []);
-      setHasServerToken(true);
+      setSquareOAuthInfo((prev) =>
+        prev ? { ...prev, hasServerToken: true } : prev
+      );
       if (
         data.locations &&
         data.locations.length > 0 &&
@@ -436,6 +533,7 @@ export default function AdminDashboard() {
     setSquareSaving(true);
     setSquareFeedback(null);
     try {
+      await fetch("/api/square", { method: "DELETE" });
       await setDoc(doc(db, "settings", "square"), {
         connected: false,
         environment: squareSettings.environment,
@@ -446,10 +544,13 @@ export default function AdminDashboard() {
         acceptOnlinePayments: false,
         updatedAt: serverTimestamp(),
       });
+      setSquareOAuthInfo((prev) =>
+        prev ? { ...prev, hasServerToken: false } : prev
+      );
       setDiscoveredLocations([]);
       setSquareFeedback({
         type: "success",
-        message: "Square integration disconnected.",
+        message: "Square account disconnected.",
       });
     } catch (err) {
       setSquareFeedback({
@@ -1152,10 +1253,7 @@ export default function AdminDashboard() {
                   </div>
                 )}
 
-                <form
-                  onSubmit={handleSaveSquareSettings}
-                  className="mt-6 space-y-5"
-                >
+                <div className="mt-6 space-y-5">
                   <div>
                     <p className={LABEL_CLASS}>Environment</p>
                     <div className="grid grid-cols-2 gap-3">
@@ -1183,22 +1281,86 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
+                  {/* Primary OAuth Redirect CTA */}
+                  <div className="border border-queen-rose/40 bg-queen-blush/35 p-5">
+                    <p className="font-display text-sm font-bold text-queen-dark">
+                      {squareSettings.connected
+                        ? `Connected to ${squareSettings.merchantName}`
+                        : "Authorize Your Square Account"}
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-queen-muted">
+                      {squareSettings.connected
+                        ? `Environment: ${squareSettings.environment}${squareSettings.locationId ? ` · Location ID: ${squareSettings.locationId}` : ""}`
+                        : "You will be redirected to Square to sign in and approve access for Taco Queen, then brought right back to this page."}
+                    </p>
+
+                    <div className="mt-4 flex flex-wrap gap-3">
+                      <a
+                        href={`/api/square/connect?env=${squareSettings.environment}`}
+                        className="inline-flex items-center justify-center gap-2.5 rounded-none bg-queen-dark px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink"
+                      >
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        >
+                          <rect width="18" height="18" x="3" y="3" />
+                          <rect width="6" height="6" x="9" y="9" fill="currentColor" />
+                        </svg>
+                        {squareSettings.connected
+                          ? "Reconnect Square Account"
+                          : "Connect with Square"}
+                      </a>
+
+                      {squareSettings.connected && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleTestSquareConnection()}
+                            disabled={squareTesting}
+                            className="rounded-none border border-queen-dark/25 bg-white px-5 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink disabled:opacity-60"
+                          >
+                            {squareTesting ? "Testing..." : "Verify Connection"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDisconnectSquare()}
+                            disabled={squareSaving}
+                            className="rounded-none border border-rose-300 bg-white px-5 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
+                          >
+                            Disconnect
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sync & Location Preferences */}
+                <form
+                  onSubmit={handleSaveSquareSettings}
+                  className="mt-6 space-y-4 border-t border-queen-rose/25 pt-6"
+                >
+                  <p className={LABEL_CLASS}>Location &amp; Sync Preferences</p>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div>
-                      <label htmlFor="sq-app-id" className={LABEL_CLASS}>
-                        Square Application ID
+                      <label htmlFor="sq-merchant" className={LABEL_CLASS}>
+                        Merchant / Location Name
                       </label>
                       <input
-                        id="sq-app-id"
+                        id="sq-merchant"
                         type="text"
-                        value={squareSettings.applicationId}
+                        value={squareSettings.merchantName}
                         onChange={(e) =>
                           setSquareSettings((prev) => ({
                             ...prev,
-                            applicationId: e.target.value,
+                            merchantName: e.target.value,
                           }))
                         }
-                        placeholder="sq0idp-... or sandbox-sq0idb-..."
+                        placeholder="Taco Queen — Houston"
                         className={INPUT_CLASS}
                       />
                     </div>
@@ -1216,32 +1378,13 @@ export default function AdminDashboard() {
                             locationId: e.target.value,
                           }))
                         }
-                        placeholder="LXXXXXXXXXXXXXXXX"
+                        placeholder="Auto-filled after Connect"
                         className={INPUT_CLASS}
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="sq-merchant" className={LABEL_CLASS}>
-                      Merchant / Location Name
-                    </label>
-                    <input
-                      id="sq-merchant"
-                      type="text"
-                      value={squareSettings.merchantName}
-                      onChange={(e) =>
-                        setSquareSettings((prev) => ({
-                          ...prev,
-                          merchantName: e.target.value,
-                        }))
-                      }
-                      placeholder="Taco Queen — Houston"
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-
-                  <div className="space-y-3 border-t border-queen-rose/25 pt-4">
+                  <div className="space-y-3 pt-1">
                     <label className="flex items-center gap-3 text-sm text-queen-dark">
                       <input
                         type="checkbox"
@@ -1272,34 +1415,14 @@ export default function AdminDashboard() {
                     </label>
                   </div>
 
-                  <div className="flex flex-wrap gap-3 pt-2">
+                  <div className="pt-1">
                     <button
                       type="submit"
                       disabled={squareSaving}
                       className="rounded-none bg-queen-pink px-7 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:opacity-60"
                     >
-                      {squareSaving ? "Saving..." : "Save Square Settings"}
+                      {squareSaving ? "Saving..." : "Save Preferences"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleTestSquareConnection()}
-                      disabled={squareTesting}
-                      className="rounded-none border border-queen-dark/25 bg-white px-6 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink disabled:opacity-60"
-                    >
-                      {squareTesting
-                        ? "Testing API..."
-                        : "Test Square Connection"}
-                    </button>
-                    {squareSettings.connected && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDisconnectSquare()}
-                        disabled={squareSaving}
-                        className="rounded-none border border-rose-300 bg-white px-5 py-3.5 font-display text-xs font-bold uppercase tracking-wider text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60"
-                      >
-                        Disconnect
-                      </button>
-                    )}
                   </div>
                 </form>
 
@@ -1344,32 +1467,93 @@ export default function AdminDashboard() {
               <div className="space-y-5 xl:col-span-5">
                 <div className="rounded-none border border-queen-rose/35 bg-white p-6">
                   <h3 className="font-display text-lg font-extrabold text-queen-dark">
-                    Server API Key Status
+                    Square OAuth Setup
                   </h3>
                   <p className="mt-2 text-sm text-queen-muted">
-                    For security, your secret Square Access Token stays strictly
-                    on the server in <code>.env.local</code> and is never stored
-                    in the browser or Firestore.
+                    One-time setup in your Square Developer Console enables the{" "}
+                    <strong>Connect with Square</strong> sign-in redirect flow.
                   </p>
 
-                  <div className="mt-4 border border-queen-rose/35 bg-queen-blush/30 px-4 py-3 text-sm">
-                    <span className="font-semibold text-queen-dark">
-                      SQUARE_ACCESS_TOKEN:{" "}
-                    </span>
-                    <span
-                      className={
-                        hasServerToken
-                          ? "font-bold text-emerald-700"
-                          : "font-bold text-amber-800"
-                      }
-                    >
-                      {hasServerToken === null
-                        ? "Checking..."
-                        : hasServerToken
-                          ? "Configured on server"
-                          : "Not set in .env.local"}
-                    </span>
+                  <div className="mt-4 space-y-2 border border-queen-rose/35 bg-queen-blush/30 px-4 py-3 text-xs">
+                    <div className="flex justify-between">
+                      <span className="font-semibold text-queen-dark">
+                        SQUARE_APP_ID
+                      </span>
+                      <span
+                        className={
+                          squareOAuthInfo?.hasAppId
+                            ? "font-bold text-emerald-700"
+                            : "font-bold text-amber-800"
+                        }
+                      >
+                        {squareOAuthInfo === null
+                          ? "Checking..."
+                          : squareOAuthInfo.hasAppId
+                            ? "Configured"
+                            : "Missing in .env.local"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-semibold text-queen-dark">
+                        SQUARE_APP_SECRET
+                      </span>
+                      <span
+                        className={
+                          squareOAuthInfo?.hasAppSecret
+                            ? "font-bold text-emerald-700"
+                            : "font-bold text-amber-800"
+                        }
+                      >
+                        {squareOAuthInfo === null
+                          ? "Checking..."
+                          : squareOAuthInfo.hasAppSecret
+                            ? "Configured"
+                            : "Missing in .env.local"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-semibold text-queen-dark">
+                        OAuth Session Token
+                      </span>
+                      <span
+                        className={
+                          squareOAuthInfo?.hasServerToken
+                            ? "font-bold text-emerald-700"
+                            : "font-bold text-queen-muted"
+                        }
+                      >
+                        {squareOAuthInfo === null
+                          ? "Checking..."
+                          : squareOAuthInfo.hasServerToken
+                            ? "Active (HttpOnly)"
+                            : "Not connected yet"}
+                      </span>
+                    </div>
                   </div>
+
+                  {squareOAuthInfo?.redirectUri && (
+                    <div className="mt-4">
+                      <p className={LABEL_CLASS}>OAuth Redirect URL</p>
+                      <div className="flex items-stretch gap-2">
+                        <code className="flex-1 truncate border border-queen-rose/40 bg-neutral-50 px-3 py-2 text-xs text-queen-dark">
+                          {squareOAuthInfo.redirectUri}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              squareOAuthInfo.redirectUri
+                            );
+                            setCopiedRedirect(true);
+                            setTimeout(() => setCopiedRedirect(false), 2000);
+                          }}
+                          className="rounded-none bg-queen-dark px-3 text-xs font-bold uppercase text-white hover:bg-queen-pink"
+                        >
+                          {copiedRedirect ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <ol className="mt-5 list-decimal space-y-2.5 pl-5 text-xs leading-relaxed text-queen-muted">
                     <li>
@@ -1382,19 +1566,21 @@ export default function AdminDashboard() {
                       >
                         Square Developer Console
                       </a>{" "}
-                      and select or create your Taco Queen app.
+                      → select your app → <strong>OAuth</strong>.
                     </li>
                     <li>
-                      Copy your <strong>Application ID</strong> and{" "}
-                      <strong>Location ID</strong> into the form on the left and
-                      click <strong>Save Square Settings</strong>.
+                      Paste the <strong>OAuth Redirect URL</strong> above into
+                      Square&apos;s Redirect URL field (add both{" "}
+                      <code>localhost</code> for testing and{" "}
+                      <code>https://tacosqueens.com/api/square/callback</code>{" "}
+                      for production).
                     </li>
                     <li>
-                      Add <code>SQUARE_ACCESS_TOKEN</code> and{" "}
-                      <code>SQUARE_ENVIRONMENT</code> to your{" "}
-                      <code>.env.local</code> (and hosting environment
-                      variables), restart the server, and click{" "}
-                      <strong>Test Square Connection</strong>.
+                      Copy your Square <strong>Application ID</strong> and{" "}
+                      <strong>Application Secret</strong> into{" "}
+                      <code>.env.local</code> as <code>SQUARE_APP_ID</code> and{" "}
+                      <code>SQUARE_APP_SECRET</code>, restart the server, then
+                      click <strong>Connect with Square</strong>.
                     </li>
                   </ol>
                 </div>
