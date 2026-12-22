@@ -1,10 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { connection, type NextRequest } from "next/server";
+import {
+  ALLOWED_MEDIA_FOLDERS,
+  STATIC_MEDIA_ASSETS,
+  type MediaAsset,
+  type MediaFolder,
+} from "@/data/media-manifest";
 import { getAdminAuth } from "@/lib/firebase-admin";
 
-const ALLOWED_FOLDERS = ["products", "images", "slides", "logo", "icons"] as const;
-type MediaFolder = (typeof ALLOWED_FOLDERS)[number];
+export type { MediaAsset };
 
 const ALLOWED_EXTENSIONS = new Set([
   ".webp",
@@ -20,21 +25,12 @@ const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const ADMIN_EMAILS = new Set(["info@tacosqueens.com", "cgdiazv@gmail.com"]);
 
-export interface MediaAsset {
-  id: string;
-  url: string;
-  name: string;
-  folder: MediaFolder;
-  size: number;
-  modifiedAt: string;
-}
-
 function getPublicDir(): string {
   return path.join(process.cwd(), "public");
 }
 
 function isAllowedFolder(folder: string): folder is MediaFolder {
-  return (ALLOWED_FOLDERS as readonly string[]).includes(folder);
+  return (ALLOWED_MEDIA_FOLDERS as readonly string[]).includes(folder);
 }
 
 async function verifyAdminRequest(
@@ -103,12 +99,17 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
   const publicDir = getPublicDir();
   const assets: MediaAsset[] = [];
 
-  for (const folder of ALLOWED_FOLDERS) {
+  for (const folder of ALLOWED_MEDIA_FOLDERS) {
     const folderPath = path.join(publicDir, folder);
     let entries;
     try {
       entries = await fs.readdir(folderPath, { withFileTypes: true });
     } catch {
+      // On serverless hosts (e.g. Vercel), /public may not exist on the function disk.
+      // Fall back to the bundled static manifest for this folder.
+      assets.push(
+        ...STATIC_MEDIA_ASSETS.filter((asset) => asset.folder === folder)
+      );
       continue;
     }
 
@@ -140,11 +141,19 @@ async function listMediaAssets(): Promise<MediaAsset[]> {
 
 export async function GET() {
   await connection();
-  const assets = await listMediaAssets();
-  return Response.json(
-    { assets },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  try {
+    const assets = await listMediaAssets();
+    return Response.json(
+      { assets },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("[Media API] GET error:", err);
+    return Response.json(
+      { assets: STATIC_MEDIA_ASSETS },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -185,7 +194,21 @@ export async function POST(request: NextRequest) {
 
   const publicDir = getPublicDir();
   const targetDir = path.join(publicDir, folder);
-  await fs.mkdir(targetDir, { recursive: true });
+  try {
+    await fs.mkdir(targetDir, { recursive: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+      return Response.json(
+        {
+          error:
+            "This hosting environment has a read-only filesystem. Connect Firebase Storage or Vercel Blob to upload images in production.",
+        },
+        { status: 501 }
+      );
+    }
+    throw err;
+  }
 
   const uploaded: MediaAsset[] = [];
 
@@ -219,7 +242,21 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    await fs.writeFile(fullPath, buffer);
+    try {
+      await fs.writeFile(fullPath, buffer);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+        return Response.json(
+          {
+            error:
+              "This hosting environment has a read-only filesystem. Connect Firebase Storage or Vercel Blob to upload images in production.",
+          },
+          { status: 501 }
+        );
+      }
+      throw err;
+    }
     const stat = await fs.stat(fullPath);
 
     uploaded.push({

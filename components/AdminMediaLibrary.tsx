@@ -3,18 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { useAuth } from "@/components/AuthContext";
+import {
+  STATIC_MEDIA_ASSETS,
+  type MediaAsset,
+  type MediaFolder,
+} from "@/data/media-manifest";
 
-type MediaFolder = "products" | "images" | "slides" | "logo" | "icons";
 type FolderFilter = "all" | MediaFolder;
 
-export interface MediaAsset {
-  id: string;
-  url: string;
-  name: string;
-  folder: MediaFolder;
-  size: number;
-  modifiedAt: string;
-}
+export type { MediaAsset };
 
 const FOLDER_OPTIONS: { id: MediaFolder; label: string }[] = [
   { id: "products", label: "Products" },
@@ -38,7 +35,7 @@ export default function AdminMediaLibrary({
   const { firebaseUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [assets, setAssets] = useState<MediaAsset[]>(STATIC_MEDIA_ASSETS);
   const [loading, setLoading] = useState(true);
   const [folderFilter, setFolderFilter] = useState<FolderFilter>("all");
   const [uploadFolder, setUploadFolder] = useState<MediaFolder>("products");
@@ -61,11 +58,21 @@ export default function AdminMediaLibrary({
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as { assets?: MediaAsset[] };
-      const list = data.assets ?? [];
+      const list =
+        Array.isArray(data.assets) && data.assets.length > 0
+          ? data.assets
+          : STATIC_MEDIA_ASSETS;
       setAssets(list);
       onCountChange?.(list.length);
-    } catch {
-      setFeedback({ type: "error", message: "Could not load media library." });
+      setFeedback(null);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "Network error";
+      setAssets((prev) => (prev.length > 0 ? prev : STATIC_MEDIA_ASSETS));
+      onCountChange?.(STATIC_MEDIA_ASSETS.length);
+      setFeedback({
+        type: "error",
+        message: `Live media sync failed (${detail}). Showing bundled site images.`,
+      });
     }
   }, [onCountChange]);
 
@@ -78,17 +85,22 @@ export default function AdminMediaLibrary({
       })
       .then((data: { assets?: MediaAsset[] }) => {
         if (!active) return;
-        const list = data.assets ?? [];
+        const list =
+          Array.isArray(data.assets) && data.assets.length > 0
+            ? data.assets
+            : STATIC_MEDIA_ASSETS;
         setAssets(list);
         onCountChange?.(list.length);
       })
-      .catch(() => {
-        if (active) {
-          setFeedback({
-            type: "error",
-            message: "Could not load media library.",
-          });
-        }
+      .catch((err) => {
+        if (!active) return;
+        const detail = err instanceof Error ? err.message : "Network error";
+        setAssets(STATIC_MEDIA_ASSETS);
+        onCountChange?.(STATIC_MEDIA_ASSETS.length);
+        setFeedback({
+          type: "error",
+          message: `Live media sync failed (${detail}). Showing bundled site images.`,
+        });
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -218,13 +230,22 @@ export default function AdminMediaLibrary({
       {feedback && (
         <div
           role="status"
-          className={`rounded-none border px-4 py-3 text-sm font-medium ${
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-none border px-4 py-3 text-sm font-medium ${
             feedback.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
         >
-          {feedback.message}
+          <span>{feedback.message}</span>
+          {feedback.type === "error" && (
+            <button
+              type="button"
+              onClick={() => void refreshMedia()}
+              className="rounded-none border border-rose-300 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-rose-800 hover:bg-rose-100"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 

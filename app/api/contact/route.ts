@@ -1,5 +1,6 @@
 import { MENU_CATEGORIES, MENU_ITEMS } from "@/data/menu";
 import { siteConfig } from "@/data/site";
+import { sendCateringEmails, sendOrderEmails } from "@/lib/order-email";
 
 interface OrderItemPayload {
   id: string;
@@ -13,6 +14,10 @@ interface ContactOrOrderPayload {
   name?: string;
   phone?: string;
   email?: string;
+  fulfillment?: "pickup" | "delivery";
+  timing?: string;
+  deliveryAddress?: string;
+  paymentMethod?: "counter" | "card";
   address?: string;
   apt?: string;
   city?: string;
@@ -20,8 +25,13 @@ interface ContactOrOrderPayload {
   zipCode?: string;
   eventDate?: string;
   attendees?: number;
+  kitchenNotes?: string;
   notes?: string;
   items?: OrderItemPayload[];
+  subtotal?: number;
+  tax?: number;
+  deliveryFee?: number;
+  tip?: number;
   total?: number;
 }
 
@@ -73,11 +83,47 @@ export async function POST(request: Request) {
     }
 
     const reference = `TQ-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    const items = payload.items;
+    const computedSubtotal = items.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0
+    );
+    const total =
+      typeof payload.total === "number" && Number.isFinite(payload.total)
+        ? payload.total
+        : computedSubtotal;
+
+    const emailResults = await sendOrderEmails({
+      reference,
+      customerName: name,
+      customerEmail: payload.email?.trim() || undefined,
+      customerPhone: phone,
+      fulfillment: payload.fulfillment === "delivery" ? "delivery" : "pickup",
+      timing: payload.timing?.trim() || undefined,
+      deliveryAddress: payload.deliveryAddress?.trim() || undefined,
+      paymentMethod: payload.paymentMethod === "card" ? "card" : "counter",
+      items,
+      subtotal:
+        typeof payload.subtotal === "number"
+          ? payload.subtotal
+          : computedSubtotal,
+      tax: typeof payload.tax === "number" ? payload.tax : undefined,
+      deliveryFee:
+        typeof payload.deliveryFee === "number"
+          ? payload.deliveryFee
+          : undefined,
+      tip: typeof payload.tip === "number" ? payload.tip : undefined,
+      total,
+      kitchenNotes: payload.kitchenNotes?.trim() || undefined,
+      notes: payload.notes?.trim() || undefined,
+    });
 
     return Response.json(
       {
         ok: true,
         reference,
+        emailSent: emailResults.admin.sent,
+        customerEmailSent: emailResults.customer.sent,
         message: `Thank you, ${name}! Pickup request ${reference} has been received. We'll reach out to ${phone} when your food is hot and ready.`,
       },
       { status: 201 }
@@ -96,11 +142,31 @@ export async function POST(request: Request) {
     const reference = `TQ-CAT-${Date.now().toString(36).toUpperCase().slice(-5)}`;
     const dateNote = payload.eventDate ? ` for ${payload.eventDate}` : "";
 
+    const emailResults = await sendCateringEmails({
+      reference,
+      customerName: name,
+      customerEmail: email,
+      customerPhone: phone,
+      address: payload.address?.trim() || undefined,
+      apt: payload.apt?.trim() || undefined,
+      city: payload.city?.trim() || undefined,
+      state: payload.state?.trim() || undefined,
+      zipCode: payload.zipCode?.trim() || undefined,
+      eventDate: payload.eventDate?.trim() || undefined,
+      attendees:
+        typeof payload.attendees === "number" && Number.isFinite(payload.attendees)
+          ? payload.attendees
+          : undefined,
+      notes: payload.notes?.trim() || undefined,
+    });
+
     return Response.json(
       {
         ok: true,
         reference,
-        message: `Thank you, ${name}! Catering request ${reference}${dateNote} has been received. Our team will reach out to ${phone} soon.`,
+        emailSent: emailResults.admin.sent,
+        customerEmailSent: emailResults.customer.sent,
+        message: `Thank you, ${name}! Catering request ${reference}${dateNote} has been received. A confirmation email is on its way to ${email}, and our team will reach out to ${phone} soon.`,
       },
       { status: 201 }
     );

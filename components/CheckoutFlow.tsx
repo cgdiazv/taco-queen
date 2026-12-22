@@ -169,6 +169,11 @@ export default function CheckoutFlow() {
           name: effectiveName,
           email: effectiveEmail,
           phone: effectivePhone,
+          fulfillment,
+          timing: timingLabel,
+          deliveryAddress: deliveryAddressText,
+          paymentMethod,
+          kitchenNotes: notes.trim() || undefined,
           notes: combinedNotes,
           items: entries.map((entry) => ({
             id: entry.key,
@@ -176,6 +181,10 @@ export default function CheckoutFlow() {
             quantity: entry.quantity,
             price: entry.unitPrice,
           })),
+          subtotal,
+          tax,
+          deliveryFee,
+          tip,
           total: grandTotal,
         }),
       });
