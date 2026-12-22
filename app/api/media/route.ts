@@ -18,7 +18,7 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const ADMIN_EMAILS = new Set(["info@tacosqueen.com", "cgdiazv@gmail.com"]);
+const ADMIN_EMAILS = new Set(["info@tacosqueens.com", "cgdiazv@gmail.com"]);
 
 export interface MediaAsset {
   id: string;
