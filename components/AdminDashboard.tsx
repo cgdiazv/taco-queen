@@ -212,6 +212,8 @@ export default function AdminDashboard() {
     oauthReady: boolean;
     hasAppId: boolean;
     hasAppSecret: boolean;
+    hasAdminSdk: boolean;
+    storageMode: "firestore" | "cookie" | "none";
     hasServerToken: boolean;
     redirectUri: string;
   } | null>(null);
@@ -327,6 +329,8 @@ export default function AdminDashboard() {
           oauthReady?: boolean;
           hasAppId?: boolean;
           hasAppSecret?: boolean;
+          hasAdminSdk?: boolean;
+          storageMode?: "firestore" | "cookie" | "none";
           hasServerToken?: boolean;
           redirectUri?: string;
         }) => {
@@ -335,6 +339,8 @@ export default function AdminDashboard() {
             oauthReady: Boolean(data.oauthReady),
             hasAppId: Boolean(data.hasAppId),
             hasAppSecret: Boolean(data.hasAppSecret),
+            hasAdminSdk: Boolean(data.hasAdminSdk),
+            storageMode: data.storageMode ?? "none",
             hasServerToken: Boolean(data.hasServerToken),
             redirectUri: data.redirectUri || "",
           });
@@ -346,6 +352,8 @@ export default function AdminDashboard() {
             oauthReady: false,
             hasAppId: false,
             hasAppSecret: false,
+            hasAdminSdk: false,
+            storageMode: "none",
             hasServerToken: false,
             redirectUri: "",
           });
@@ -1218,7 +1226,13 @@ export default function AdminDashboard() {
           {/* SQUARE CONNECTION SECTION */}
           {activeSection === "square" && (
             <div className="grid gap-8 xl:grid-cols-12">
-              <div className="rounded-none border border-queen-rose/35 bg-white p-6 sm:p-8 xl:col-span-7">
+              <div
+                className={`rounded-none border border-queen-rose/35 bg-white p-6 sm:p-8 ${
+                  squareOAuthInfo?.oauthReady
+                    ? "xl:col-span-8"
+                    : "xl:col-span-7"
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-queen-rose/25 pb-5">
                   <div>
                     <h2 className="font-display text-2xl font-extrabold text-queen-dark">
@@ -1464,127 +1478,121 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              <div className="space-y-5 xl:col-span-5">
-                <div className="rounded-none border border-queen-rose/35 bg-white p-6">
-                  <h3 className="font-display text-lg font-extrabold text-queen-dark">
-                    Square OAuth Setup
-                  </h3>
-                  <p className="mt-2 text-sm text-queen-muted">
-                    One-time setup in your Square Developer Console enables the{" "}
-                    <strong>Connect with Square</strong> sign-in redirect flow.
-                  </p>
+              {squareOAuthInfo && !squareOAuthInfo.oauthReady && (
+                <div className="space-y-5 xl:col-span-5">
+                  <div className="rounded-none border border-queen-rose/35 bg-white p-6">
+                    <h3 className="font-display text-lg font-extrabold text-queen-dark">
+                      One-Time Developer Setup
+                    </h3>
+                    <p className="mt-2 text-sm text-queen-muted">
+                      Add your Square App credentials once to your hosting
+                      environment. Once set, this panel hides automatically and
+                      the store owner only sees the 1-click{" "}
+                      <strong>Connect with Square</strong> button.
+                    </p>
 
-                  <div className="mt-4 space-y-2 border border-queen-rose/35 bg-queen-blush/30 px-4 py-3 text-xs">
-                    <div className="flex justify-between">
-                      <span className="font-semibold text-queen-dark">
-                        SQUARE_APP_ID
-                      </span>
-                      <span
-                        className={
-                          squareOAuthInfo?.hasAppId
-                            ? "font-bold text-emerald-700"
-                            : "font-bold text-amber-800"
-                        }
-                      >
-                        {squareOAuthInfo === null
-                          ? "Checking..."
-                          : squareOAuthInfo.hasAppId
-                            ? "Configured"
-                            : "Missing in .env.local"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold text-queen-dark">
-                        SQUARE_APP_SECRET
-                      </span>
-                      <span
-                        className={
-                          squareOAuthInfo?.hasAppSecret
-                            ? "font-bold text-emerald-700"
-                            : "font-bold text-amber-800"
-                        }
-                      >
-                        {squareOAuthInfo === null
-                          ? "Checking..."
-                          : squareOAuthInfo.hasAppSecret
-                            ? "Configured"
-                            : "Missing in .env.local"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold text-queen-dark">
-                        OAuth Session Token
-                      </span>
-                      <span
-                        className={
-                          squareOAuthInfo?.hasServerToken
-                            ? "font-bold text-emerald-700"
-                            : "font-bold text-queen-muted"
-                        }
-                      >
-                        {squareOAuthInfo === null
-                          ? "Checking..."
-                          : squareOAuthInfo.hasServerToken
-                            ? "Active (HttpOnly)"
-                            : "Not connected yet"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {squareOAuthInfo?.redirectUri && (
-                    <div className="mt-4">
-                      <p className={LABEL_CLASS}>OAuth Redirect URL</p>
-                      <div className="flex items-stretch gap-2">
-                        <code className="flex-1 truncate border border-queen-rose/40 bg-neutral-50 px-3 py-2 text-xs text-queen-dark">
-                          {squareOAuthInfo.redirectUri}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(
-                              squareOAuthInfo.redirectUri
-                            );
-                            setCopiedRedirect(true);
-                            setTimeout(() => setCopiedRedirect(false), 2000);
-                          }}
-                          className="rounded-none bg-queen-dark px-3 text-xs font-bold uppercase text-white hover:bg-queen-pink"
+                    <div className="mt-4 space-y-2 border border-queen-rose/35 bg-queen-blush/30 px-4 py-3 text-xs">
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-queen-dark">
+                          SQUARE_APP_ID
+                        </span>
+                        <span
+                          className={
+                            squareOAuthInfo.hasAppId
+                              ? "font-bold text-emerald-700"
+                              : "font-bold text-amber-800"
+                          }
                         >
-                          {copiedRedirect ? "Copied" : "Copy"}
-                        </button>
+                          {squareOAuthInfo.hasAppId ? "Configured" : "Not set"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-queen-dark">
+                          SQUARE_APP_SECRET
+                        </span>
+                        <span
+                          className={
+                            squareOAuthInfo.hasAppSecret
+                              ? "font-bold text-emerald-700"
+                              : "font-bold text-amber-800"
+                          }
+                        >
+                          {squareOAuthInfo.hasAppSecret
+                            ? "Configured"
+                            : "Not set"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-queen-dark">
+                          FIREBASE_SERVICE_ACCOUNT_KEY
+                        </span>
+                        <span
+                          className={
+                            squareOAuthInfo.hasAdminSdk
+                              ? "font-bold text-emerald-700"
+                              : "font-bold text-amber-800"
+                          }
+                        >
+                          {squareOAuthInfo.hasAdminSdk
+                            ? "Configured (Firestore vault)"
+                            : "Optional locally (cookie fallback)"}
+                        </span>
                       </div>
                     </div>
-                  )}
 
-                  <ol className="mt-5 list-decimal space-y-2.5 pl-5 text-xs leading-relaxed text-queen-muted">
-                    <li>
-                      Open the{" "}
-                      <a
-                        href="https://developer.squareup.com/apps"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-queen-pink underline"
-                      >
-                        Square Developer Console
-                      </a>{" "}
-                      → select your app → <strong>OAuth</strong>.
-                    </li>
-                    <li>
-                      Paste the <strong>OAuth Redirect URL</strong> above into
-                      Square&apos;s Redirect URL field (add both{" "}
-                      <code>localhost</code> for testing and{" "}
-                      <code>https://tacosqueens.com/api/square/callback</code>{" "}
-                      for production).
-                    </li>
-                    <li>
-                      Copy your Square <strong>Application ID</strong> and{" "}
-                      <strong>Application Secret</strong> into{" "}
-                      <code>.env.local</code> as <code>SQUARE_APP_ID</code> and{" "}
-                      <code>SQUARE_APP_SECRET</code>, restart the server, then
-                      click <strong>Connect with Square</strong>.
-                    </li>
-                  </ol>
+                    {squareOAuthInfo.redirectUri && (
+                      <div className="mt-4">
+                        <p className={LABEL_CLASS}>OAuth Redirect URL</p>
+                        <div className="flex items-stretch gap-2">
+                          <code className="flex-1 truncate border border-queen-rose/40 bg-neutral-50 px-3 py-2 text-xs text-queen-dark">
+                            {squareOAuthInfo.redirectUri}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(
+                                squareOAuthInfo.redirectUri
+                              );
+                              setCopiedRedirect(true);
+                              setTimeout(() => setCopiedRedirect(false), 2000);
+                            }}
+                            className="rounded-none bg-queen-dark px-3 text-xs font-bold uppercase text-white hover:bg-queen-pink"
+                          >
+                            {copiedRedirect ? "Copied" : "Copy"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <ol className="mt-5 list-decimal space-y-2.5 pl-5 text-xs leading-relaxed text-queen-muted">
+                      <li>
+                        Open the{" "}
+                        <a
+                          href="https://developer.squareup.com/apps"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-queen-pink underline"
+                        >
+                          Square Developer Console
+                        </a>{" "}
+                        → select your app → <strong>OAuth</strong>.
+                      </li>
+                      <li>
+                        Add the <strong>OAuth Redirect URL</strong> above (and{" "}
+                        <code>https://tacosqueens.com/api/square/callback</code>{" "}
+                        for production).
+                      </li>
+                      <li>
+                        Add <code>SQUARE_APP_ID</code>,{" "}
+                        <code>SQUARE_APP_SECRET</code>, and{" "}
+                        <code>FIREBASE_SERVICE_ACCOUNT_KEY</code> to{" "}
+                        <code>.env.local</code> (or hosting env vars) and
+                        restart the server.
+                      </li>
+                    </ol>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </main>

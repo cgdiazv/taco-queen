@@ -1,4 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isFirebaseAdminConfigured } from "@/lib/firebase-admin";
+import {
+  clearSquareConnection,
+  getSquareAppCredentials,
+  getSquareBaseUrl,
+  getValidSquareConnection,
+  type SquareEnvironment,
+} from "@/lib/square-store";
 
 interface SquareLocation {
   id: string;
@@ -11,43 +19,41 @@ interface SquareLocation {
   };
 }
 
-interface StoredOAuthConnection {
+interface FallbackOAuthCookie {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: string;
   merchantId?: string;
   locationId?: string;
   merchantName?: string;
-  environment?: "sandbox" | "production";
+  environment?: SquareEnvironment;
 }
 
-function getSquareBaseUrl(environment: string): string {
-  return environment === "production"
-    ? "https://connect.squareup.com"
-    : "https://connect.squareupsandbox.com";
-}
-
-function readOAuthCookie(request: NextRequest): StoredOAuthConnection | null {
+function readFallbackCookie(request: NextRequest): FallbackOAuthCookie | null {
   const raw = request.cookies.get("square_oauth_connection")?.value;
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as StoredOAuthConnection;
+    return JSON.parse(raw) as FallbackOAuthCookie;
   } catch {
     return null;
   }
 }
 
 export async function GET(request: NextRequest) {
-  const oauth = readOAuthCookie(request);
-  const appId =
-    process.env.SQUARE_APP_ID?.trim() ||
-    process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() ||
-    "";
-  const appSecret = process.env.SQUARE_APP_SECRET?.trim() || "";
-  const staticToken = process.env.SQUARE_ACCESS_TOKEN?.trim() || "";
+  const { appId, appSecret, oauthReady } = getSquareAppCredentials();
+  const hasAdminSdk = isFirebaseAdminConfigured();
+  const firestoreConn = await getValidSquareConnection();
+  const cookieConn = firestoreConn ? null : readFallbackCookie(request);
 
-  const environment =
-    oauth?.environment ??
+  const activeConn = firestoreConn ?? cookieConn;
+  const storageMode = firestoreConn
+    ? "firestore"
+    : cookieConn?.accessToken
+      ? "cookie"
+      : "none";
+
+  const environment: SquareEnvironment =
+    activeConn?.environment ??
     (process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production"
       ? "production"
       : "sandbox");
@@ -57,15 +63,16 @@ export async function GET(request: NextRequest) {
     `${request.nextUrl.origin}/api/square/callback`;
 
   return Response.json({
-    oauthReady: Boolean(appId && appSecret),
+    oauthReady,
     hasAppId: Boolean(appId),
     hasAppSecret: Boolean(appSecret),
-    hasServerToken: Boolean(oauth?.accessToken || staticToken),
-    oauthConnected: Boolean(oauth?.accessToken),
+    hasAdminSdk,
+    storageMode,
+    hasServerToken: Boolean(activeConn?.accessToken),
     environment,
-    merchantId: oauth?.merchantId || "",
-    merchantName: oauth?.merchantName || "",
-    locationId: oauth?.locationId || process.env.SQUARE_LOCATION_ID?.trim() || "",
+    merchantId: activeConn?.merchantId || "",
+    merchantName: activeConn?.merchantName || "",
+    locationId: activeConn?.locationId || "",
     redirectUri,
   });
 }
@@ -78,17 +85,15 @@ export async function POST(request: NextRequest) {
     body = {};
   }
 
-  const oauth = readOAuthCookie(request);
+  const firestoreConn = await getValidSquareConnection();
+  const cookieConn = firestoreConn ? null : readFallbackCookie(request);
   const accessToken =
-    oauth?.accessToken?.trim() || process.env.SQUARE_ACCESS_TOKEN?.trim() || "";
+    firestoreConn?.accessToken || cookieConn?.accessToken || "";
 
-  const environment =
-    oauth?.environment ||
-    (body.environment === "production" ||
-    (!body.environment &&
-      process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production")
-      ? "production"
-      : "sandbox");
+  const environment: SquareEnvironment =
+    firestoreConn?.environment ||
+    cookieConn?.environment ||
+    (body.environment === "production" ? "production" : "sandbox");
 
   if (!accessToken) {
     return Response.json(
@@ -96,7 +101,7 @@ export async function POST(request: NextRequest) {
         connected: false,
         environment,
         error:
-          "No Square connection token found yet. Click 'Connect with Square' to authorize your Square account.",
+          "No Square account is connected yet. Click 'Connect with Square' to sign in and authorize.",
       },
       { status: 400 }
     );
@@ -139,7 +144,7 @@ export async function POST(request: NextRequest) {
       connected: true,
       environment,
       locations,
-      message: `Connected to Square (${environment}) — found ${locations.length} location${locations.length === 1 ? "" : "s"}.`,
+      message: `Verified Square connection (${environment}) — found ${locations.length} location${locations.length === 1 ? "" : "s"}.`,
     });
   } catch (err) {
     return Response.json(
@@ -157,32 +162,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const oauth = readOAuthCookie(request);
-  const appId =
-    process.env.SQUARE_APP_ID?.trim() ||
-    process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() ||
-    "";
-  const appSecret = process.env.SQUARE_APP_SECRET?.trim() || "";
-
-  if (oauth?.accessToken && appId && appSecret) {
-    const baseUrl = getSquareBaseUrl(oauth.environment || "sandbox");
-    try {
-      await fetch(`${baseUrl}/oauth2/revoke`, {
-        method: "POST",
-        headers: {
-          Authorization: `Client ${appSecret}`,
-          "Content-Type": "application/json",
-          "Square-Version": "2025-01-23",
-        },
-        body: JSON.stringify({
-          client_id: appId,
-          access_token: oauth.accessToken,
-        }),
-      });
-    } catch {
-      // Clear local cookie even if remote revoke fails
-    }
-  }
+  const cookieConn = readFallbackCookie(request);
+  await clearSquareConnection(cookieConn?.accessToken, cookieConn?.environment);
 
   const response = NextResponse.json({ disconnected: true });
   response.cookies.delete("square_oauth_connection");

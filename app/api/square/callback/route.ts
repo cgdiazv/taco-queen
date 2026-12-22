@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  getSquareAppCredentials,
+  getSquareBaseUrl,
+  saveSquareConnection,
+  type SquareEnvironment,
+} from "@/lib/square-store";
 
 interface SquareTokenResponse {
   access_token?: string;
@@ -42,24 +48,24 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get("code");
   const returnedState = searchParams.get("state");
   const expectedState = request.cookies.get("square_oauth_state")?.value;
-  const environment =
+  const environment: SquareEnvironment =
     request.cookies.get("square_oauth_env")?.value === "production"
       ? "production"
       : "sandbox";
 
-  if (!code || !returnedState || !expectedState || returnedState !== expectedState) {
+  if (
+    !code ||
+    !returnedState ||
+    !expectedState ||
+    returnedState !== expectedState
+  ) {
     return redirectToAdminWithError(
       origin,
       "Invalid or expired Square OAuth state. Please try connecting again."
     );
   }
 
-  const appId =
-    process.env.SQUARE_APP_ID?.trim() ||
-    process.env.NEXT_PUBLIC_SQUARE_APP_ID?.trim() ||
-    "";
-  const appSecret = process.env.SQUARE_APP_SECRET?.trim() || "";
-
+  const { appId, appSecret } = getSquareAppCredentials();
   if (!appId || !appSecret) {
     return redirectToAdminWithError(
       origin,
@@ -68,13 +74,8 @@ export async function GET(request: NextRequest) {
   }
 
   const redirectUri =
-    process.env.SQUARE_REDIRECT_URI?.trim() ||
-    `${origin}/api/square/callback`;
-
-  const squareBaseUrl =
-    environment === "production"
-      ? "https://connect.squareup.com"
-      : "https://connect.squareupsandbox.com";
+    process.env.SQUARE_REDIRECT_URI?.trim() || `${origin}/api/square/callback`;
+  const squareBaseUrl = getSquareBaseUrl(environment);
 
   try {
     // 1. Exchange authorization code for OAuth tokens
@@ -94,7 +95,6 @@ export async function GET(request: NextRequest) {
     });
 
     const tokenData = (await tokenRes.json()) as SquareTokenResponse;
-
     if (!tokenRes.ok || !tokenData.access_token) {
       const msg =
         tokenData.errors?.[0]?.detail ||
@@ -103,7 +103,7 @@ export async function GET(request: NextRequest) {
       return redirectToAdminWithError(origin, msg);
     }
 
-    // 2. Fetch primary Square location details using the new access token
+    // 2. Fetch primary Square location & merchant name
     let locationId = "";
     let merchantName = "Taco Queen";
 
@@ -131,10 +131,21 @@ export async function GET(request: NextRequest) {
         }
       }
     } catch {
-      // Non-fatal: admin can still select or enter a location later
+      // Non-fatal: admin can still pick a location later
     }
 
-    // 3. Redirect back to Admin Dashboard with non-secret connection details
+    // 3. Persist encrypted tokens server-side in Firestore (via Firebase Admin SDK)
+    const savedMode = await saveSquareConnection({
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token ?? "",
+      expiresAt: tokenData.expires_at ?? "",
+      merchantId: tokenData.merchant_id ?? "",
+      locationId,
+      merchantName,
+      applicationId: appId,
+      environment,
+    });
+
     const successUrl = new URL("/admin", origin);
     successUrl.searchParams.set("section", "square");
     successUrl.searchParams.set("square", "connected");
@@ -146,26 +157,30 @@ export async function GET(request: NextRequest) {
     const response = NextResponse.redirect(successUrl);
     const isSecure = request.nextUrl.protocol === "https:";
 
-    // Store OAuth tokens strictly in an HttpOnly cookie (never exposed to browser JS)
-    response.cookies.set(
-      "square_oauth_connection",
-      JSON.stringify({
-        accessToken: tokenData.access_token,
-        refreshToken: tokenData.refresh_token ?? "",
-        expiresAt: tokenData.expires_at ?? "",
-        merchantId: tokenData.merchant_id ?? "",
-        locationId,
-        merchantName,
-        environment,
-      }),
-      {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: isSecure,
-        path: "/",
-        maxAge: 60 * 60 * 24 * 30, // 30 days
-      }
-    );
+    // Fallback HttpOnly cookie ONLY if Firebase Admin SDK isn't configured in local dev yet
+    if (savedMode === "none") {
+      response.cookies.set(
+        "square_oauth_connection",
+        JSON.stringify({
+          accessToken: tokenData.access_token,
+          refreshToken: tokenData.refresh_token ?? "",
+          expiresAt: tokenData.expires_at ?? "",
+          merchantId: tokenData.merchant_id ?? "",
+          locationId,
+          merchantName,
+          environment,
+        }),
+        {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: isSecure,
+          path: "/",
+          maxAge: 60 * 60 * 24 * 30,
+        }
+      );
+    } else {
+      response.cookies.delete("square_oauth_connection");
+    }
 
     response.cookies.delete("square_oauth_state");
     response.cookies.delete("square_oauth_env");
