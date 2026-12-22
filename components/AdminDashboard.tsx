@@ -237,6 +237,7 @@ export default function AdminDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
 
   // Products Table State
   const [productCategoryFilter, setProductCategoryFilter] =
@@ -264,111 +265,142 @@ export default function AdminDashboard() {
   const isAdminUser = Boolean(isMatchingAdminEmail && firebaseUser?.emailVerified);
 
   useEffect(() => {
-    if (!db || !isAdminUser) {
+    if (!db || !isAdminUser || !firebaseUser) {
       return;
     }
 
+    const activeDb = db;
+    const activeUser = firebaseUser;
     let isMounted = true;
-    const ordersQuery = query(
-      collection(db, "orders"),
-      orderBy("createdAt", "desc")
-    );
+    let unsubOrders: (() => void) | null = null;
+    let unsubSquare: (() => void) | null = null;
 
-    const unsubOrders = onSnapshot(
-      ordersQuery,
-      (snapshot) => {
-        if (!isMounted) return;
-        const parsed: AdminOrder[] = snapshot.docs.map((docSnap) => {
-          const d = docSnap.data();
-          const rawStatus = String(d.status ?? "Preparing");
-          const status: OrderStatus =
-            rawStatus === "Ready for Pickup" ||
-            rawStatus === "Completed" ||
-            rawStatus === "Cancelled"
-              ? rawStatus
-              : "Preparing";
-
-          return {
-            id: docSnap.id,
-            reference: String(d.reference ?? docSnap.id),
-            customerName: String(d.customerName ?? "Guest"),
-            customerEmail: String(d.customerEmail ?? ""),
-            customerPhone: String(d.customerPhone ?? ""),
-            fulfillment: d.fulfillment === "delivery" ? "delivery" : "pickup",
-            timing: String(d.timing ?? "ASAP"),
-            deliveryAddress:
-              typeof d.deliveryAddress === "string" && d.deliveryAddress
-                ? d.deliveryAddress
-                : undefined,
-            paymentMethod: d.paymentMethod === "card" ? "card" : "counter",
-            status,
-            items: Array.isArray(d.items) ? (d.items as OrderLineItem[]) : [],
-            subtotal: typeof d.subtotal === "number" ? d.subtotal : 0,
-            tax: typeof d.tax === "number" ? d.tax : 0,
-            deliveryFee: typeof d.deliveryFee === "number" ? d.deliveryFee : 0,
-            tip: typeof d.tip === "number" ? d.tip : 0,
-            total: typeof d.total === "number" ? d.total : 0,
-            notes: typeof d.notes === "string" && d.notes ? d.notes : undefined,
-            userId:
-              typeof d.userId === "string" && d.userId ? d.userId : undefined,
-            dateFormatted: formatOrderDate(d.createdAt as Timestamp | undefined),
-          };
-        });
-        setOrders(parsed);
-        setOrdersError(null);
-        setOrdersLoading(false);
-      },
-      (err) => {
-        if (!isMounted) return;
-        setOrdersError(formatFirebaseError(err));
-        setOrdersLoading(false);
+    async function subscribeAdminData() {
+      // Force-refresh the ID token so newly verified emails and admin custom
+      // claims are immediately present in request.auth.token for Firestore rules.
+      try {
+        await activeUser.getIdToken(true);
+      } catch {
+        // Proceed with existing token if offline
       }
-    );
 
-    const unsubSquare = onSnapshot(
-      doc(db, "settings", "square"),
-      (snapshot) => {
-        if (!isMounted) return;
-        if (snapshot.exists()) {
-          const d = snapshot.data();
-          setSquareSettings({
-            connected: Boolean(d.connected),
-            environment:
-              d.environment === "production" ? "production" : "sandbox",
-            applicationId:
-              typeof d.applicationId === "string" ? d.applicationId : "",
-            locationId: typeof d.locationId === "string" ? d.locationId : "",
-            merchantName:
-              typeof d.merchantName === "string" && d.merchantName
-                ? d.merchantName
-                : "Taco Queen",
-            syncOrders: Boolean(d.syncOrders),
-            acceptOnlinePayments: Boolean(d.acceptOnlinePayments),
+      if (!isMounted) return;
+
+      const ordersQuery = query(
+        collection(activeDb, "orders"),
+        orderBy("createdAt", "desc")
+      );
+
+      unsubOrders = onSnapshot(
+        ordersQuery,
+        (snapshot) => {
+          if (!isMounted) return;
+          const parsed: AdminOrder[] = snapshot.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const rawStatus = String(d.status ?? "Preparing");
+            const status: OrderStatus =
+              rawStatus === "Ready for Pickup" ||
+              rawStatus === "Completed" ||
+              rawStatus === "Cancelled"
+                ? rawStatus
+                : "Preparing";
+
+            return {
+              id: docSnap.id,
+              reference: String(d.reference ?? docSnap.id),
+              customerName: String(d.customerName ?? "Guest"),
+              customerEmail: String(d.customerEmail ?? ""),
+              customerPhone: String(d.customerPhone ?? ""),
+              fulfillment: d.fulfillment === "delivery" ? "delivery" : "pickup",
+              timing: String(d.timing ?? "ASAP"),
+              deliveryAddress:
+                typeof d.deliveryAddress === "string" && d.deliveryAddress
+                  ? d.deliveryAddress
+                  : undefined,
+              paymentMethod: d.paymentMethod === "card" ? "card" : "counter",
+              status,
+              items: Array.isArray(d.items)
+                ? (d.items as OrderLineItem[])
+                : [],
+              subtotal: typeof d.subtotal === "number" ? d.subtotal : 0,
+              tax: typeof d.tax === "number" ? d.tax : 0,
+              deliveryFee:
+                typeof d.deliveryFee === "number" ? d.deliveryFee : 0,
+              tip: typeof d.tip === "number" ? d.tip : 0,
+              total: typeof d.total === "number" ? d.total : 0,
+              notes:
+                typeof d.notes === "string" && d.notes ? d.notes : undefined,
+              userId:
+                typeof d.userId === "string" && d.userId ? d.userId : undefined,
+              dateFormatted: formatOrderDate(
+                d.createdAt as Timestamp | undefined
+              ),
+            };
           });
+          setOrders(parsed);
+          setOrdersError(null);
+          setOrdersLoading(false);
+        },
+        (err) => {
+          if (!isMounted) return;
+          setOrdersError(formatFirebaseError(err));
+          setOrdersLoading(false);
         }
-      },
-      () => {
-        // Ignore transient permission errors on sign-out
-      }
-    );
+      );
 
-    // Persist OAuth callback result to Firestore and clean URL query params
-    if (initialOAuth.connectedSettings) {
-      void setDoc(doc(db, "settings", "square"), {
-        ...initialOAuth.connectedSettings,
-        updatedAt: serverTimestamp(),
-      });
+      unsubSquare = onSnapshot(
+        doc(activeDb, "settings", "square"),
+        (snapshot) => {
+          if (!isMounted) return;
+          if (snapshot.exists()) {
+            const d = snapshot.data();
+            setSquareSettings({
+              connected: Boolean(d.connected),
+              environment:
+                d.environment === "production" ? "production" : "sandbox",
+              applicationId:
+                typeof d.applicationId === "string" ? d.applicationId : "",
+              locationId:
+                typeof d.locationId === "string" ? d.locationId : "",
+              merchantName:
+                typeof d.merchantName === "string" && d.merchantName
+                  ? d.merchantName
+                  : "Taco Queen",
+              syncOrders: Boolean(d.syncOrders),
+              acceptOnlinePayments: Boolean(d.acceptOnlinePayments),
+            });
+          }
+        },
+        () => {
+          // Ignore transient permission errors on sign-out
+        }
+      );
+
+      // Persist OAuth callback result to Firestore and clean URL query params
+      if (initialOAuth.connectedSettings) {
+        void setDoc(doc(activeDb, "settings", "square"), {
+          ...initialOAuth.connectedSettings,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (window.location.search) {
+        window.history.replaceState({}, "", "/admin");
+      }
     }
-    if (window.location.search) {
-      window.history.replaceState({}, "", "/admin");
-    }
+
+    void subscribeAdminData();
 
     return () => {
       isMounted = false;
-      unsubOrders();
-      unsubSquare();
+      if (unsubOrders) unsubOrders();
+      if (unsubSquare) unsubSquare();
     };
-  }, [isAdminUser, initialOAuth.connectedSettings]);
+  }, [
+    isAdminUser,
+    firebaseUser,
+    initialOAuth.connectedSettings,
+    ordersRefreshKey,
+  ]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -708,6 +740,7 @@ export default function AdminDashboard() {
               type="button"
               onClick={async () => {
                 await firebaseUser.reload();
+                await firebaseUser.getIdToken(true);
                 window.location.reload();
               }}
               className="w-full rounded-none border border-queen-dark/20 px-6 py-3 font-display text-xs font-bold uppercase tracking-wider text-queen-dark hover:border-queen-pink hover:text-queen-pink"
@@ -1102,9 +1135,20 @@ export default function AdminDashboard() {
               {ordersError && (
                 <div
                   role="alert"
-                  className="rounded-none border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
                 >
-                  {ordersError}
+                  <span>{ordersError}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdersError(null);
+                      setOrdersLoading(true);
+                      setOrdersRefreshKey((k) => k + 1);
+                    }}
+                    className="rounded-none border border-rose-300 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-rose-800 hover:bg-rose-100"
+                  >
+                    Retry
+                  </button>
                 </div>
               )}
 
