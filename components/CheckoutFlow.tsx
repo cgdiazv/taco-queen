@@ -8,30 +8,25 @@ import { useCart, type CartEntry } from "@/components/CartContext";
 import { formatPrice } from "@/data/menu";
 import { siteConfig } from "@/data/site";
 
-type FulfillmentMethod = "pickup" | "delivery";
 type TimingOption = "asap" | "scheduled";
 type PaymentMethod = "counter" | "card";
 type TipChoice = 0 | 10 | 15 | 20 | "custom";
 
 interface ConfirmedOrder {
   reference: string;
-  fulfillment: FulfillmentMethod;
   timingLabel: string;
   paymentMethod: PaymentMethod;
   customerName: string;
   customerPhone: string;
-  deliveryAddress?: string;
   items: CartEntry[];
   subtotal: number;
   tax: number;
-  deliveryFee: number;
   tip: number;
   total: number;
   notes?: string;
 }
 
 const TAX_RATE = 0.0825; // Houston, TX sales tax
-const DELIVERY_FEE = 4.99;
 
 const SCHEDULE_SLOTS = [
   "3:30 PM",
@@ -65,7 +60,7 @@ const LABEL_CLASS =
   "mb-1.5 block font-display text-xs font-bold uppercase tracking-wider text-queen-dark";
 
 export default function CheckoutFlow() {
-  const { profile, addresses, recordOrder } = useAuth();
+  const { profile, recordOrder } = useAuth();
   const { entries, subtotal, updateQuantity, clearCart } = useCart();
 
   // Contact state (falls back to signed-in profile)
@@ -73,16 +68,9 @@ export default function CheckoutFlow() {
   const [emailInput, setEmailInput] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
 
-  // Fulfillment state
-  const [fulfillment, setFulfillment] = useState<FulfillmentMethod>("pickup");
+  // Pickup state
   const [timing, setTiming] = useState<TimingOption>("asap");
   const [scheduledSlot, setScheduledSlot] = useState("6:00 PM");
-  const [selectedAddressId, setSelectedAddressId] = useState<string>("new");
-  const [street, setStreet] = useState("");
-  const [apt, setApt] = useState("");
-  const [city, setCity] = useState("Houston");
-  const [stateCode, setStateCode] = useState("TX");
-  const [zipCode, setZipCode] = useState("");
   const [notes, setNotes] = useState("");
 
   // Tip & Payment state
@@ -101,22 +89,6 @@ export default function CheckoutFlow() {
   const effectiveEmail = emailInput || profile?.email || "";
   const effectivePhone = phoneInput || profile?.phone || "";
 
-  const defaultSavedAddress = useMemo(
-    () => addresses.find((a) => a.isDefault) ?? addresses[0] ?? null,
-    [addresses]
-  );
-
-  const activeAddressId =
-    selectedAddressId === "new" && defaultSavedAddress && !street
-      ? defaultSavedAddress.id
-      : selectedAddressId;
-
-  const selectedSavedAddress = useMemo(
-    () => addresses.find((a) => a.id === activeAddressId) ?? null,
-    [addresses, activeAddressId]
-  );
-
-  const deliveryFee = fulfillment === "delivery" ? DELIVERY_FEE : 0;
   const tax = Number((subtotal * TAX_RATE).toFixed(2));
   const tip = useMemo(() => {
     if (tipChoice === "custom") {
@@ -128,7 +100,7 @@ export default function CheckoutFlow() {
     return Number(((subtotal * tipChoice) / 100).toFixed(2));
   }, [tipChoice, customTip, subtotal]);
 
-  const grandTotal = Number((subtotal + tax + deliveryFee + tip).toFixed(2));
+  const grandTotal = Number((subtotal + tax + tip).toFixed(2));
 
   async function handlePlaceOrder(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -137,23 +109,11 @@ export default function CheckoutFlow() {
     setSubmitting(true);
     setErrorMessage(null);
 
-    const deliveryAddressText =
-      fulfillment === "delivery"
-        ? selectedSavedAddress
-          ? `${selectedSavedAddress.street}${selectedSavedAddress.apt ? `, ${selectedSavedAddress.apt}` : ""}, ${selectedSavedAddress.city}, ${selectedSavedAddress.state} ${selectedSavedAddress.zipCode}`
-          : `${street.trim()}${apt.trim() ? `, ${apt.trim()}` : ""}, ${city.trim()}, ${stateCode.trim()} ${zipCode.trim()}`
-        : undefined;
-
     const timingLabel =
-      timing === "asap"
-        ? fulfillment === "pickup"
-          ? "ASAP (15–20 mins)"
-          : "ASAP (30–40 mins)"
-        : `Today at ${scheduledSlot}`;
+      timing === "asap" ? "ASAP (15–20 mins)" : `Today at ${scheduledSlot}`;
 
     const combinedNotes = [
-      `Fulfillment: ${fulfillment === "pickup" ? "Pickup" : "Delivery"} (${timingLabel})`,
-      deliveryAddressText ? `Address: ${deliveryAddressText}` : "",
+      `Fulfillment: Pickup (${timingLabel})`,
       `Payment: ${paymentMethod === "counter" ? "Pay at Pickup" : "Card / Digital Wallet"}`,
       notes.trim() ? `Kitchen Notes: ${notes.trim()}` : "",
     ]
@@ -169,9 +129,8 @@ export default function CheckoutFlow() {
           name: effectiveName,
           email: effectiveEmail,
           phone: effectivePhone,
-          fulfillment,
+          fulfillment: "pickup",
           timing: timingLabel,
-          deliveryAddress: deliveryAddressText,
           paymentMethod,
           kitchenNotes: notes.trim() || undefined,
           notes: combinedNotes,
@@ -183,7 +142,7 @@ export default function CheckoutFlow() {
           })),
           subtotal,
           tax,
-          deliveryFee,
+          deliveryFee: 0,
           tip,
           total: grandTotal,
         }),
@@ -204,9 +163,8 @@ export default function CheckoutFlow() {
           customerName: effectiveName,
           customerEmail: effectiveEmail,
           customerPhone: effectivePhone,
-          fulfillment,
+          fulfillment: "pickup",
           timing: timingLabel,
-          deliveryAddress: deliveryAddressText,
           paymentMethod,
           items: entries.map((entry) => ({
             id: entry.key,
@@ -216,7 +174,7 @@ export default function CheckoutFlow() {
           })),
           subtotal,
           tax,
-          deliveryFee,
+          deliveryFee: 0,
           tip,
           total: grandTotal,
           notes: combinedNotes,
@@ -227,16 +185,13 @@ export default function CheckoutFlow() {
 
       setConfirmedOrder({
         reference,
-        fulfillment,
         timingLabel,
         paymentMethod,
         customerName: effectiveName,
         customerPhone: effectivePhone,
-        deliveryAddress: deliveryAddressText,
         items: [...entries],
         subtotal,
         tax,
-        deliveryFee,
         tip,
         total: grandTotal,
         notes: notes.trim() || undefined,
@@ -288,19 +243,11 @@ export default function CheckoutFlow() {
           <div className="mt-6 grid gap-4 border-b border-queen-rose/30 pb-6 text-sm sm:grid-cols-2">
             <div>
               <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
-                Fulfillment
+                Pickup
               </p>
               <p className="mt-1 font-semibold text-queen-dark">
-                {confirmedOrder.fulfillment === "pickup"
-                  ? "Pickup at Taco Queen"
-                  : "Local Delivery"}{" "}
-                · {confirmedOrder.timingLabel}
+                Pickup at Taco Queen · {confirmedOrder.timingLabel}
               </p>
-              {confirmedOrder.deliveryAddress && (
-                <p className="mt-1 text-queen-muted">
-                  {confirmedOrder.deliveryAddress}
-                </p>
-              )}
             </div>
             <div>
               <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
@@ -342,12 +289,6 @@ export default function CheckoutFlow() {
               <span>Estimated Tax (8.25%)</span>
               <span>{formatPrice(confirmedOrder.tax)}</span>
             </div>
-            {confirmedOrder.deliveryFee > 0 && (
-              <div className="flex justify-between text-queen-muted">
-                <span>Delivery Fee</span>
-                <span>{formatPrice(confirmedOrder.deliveryFee)}</span>
-              </div>
-            )}
             {confirmedOrder.tip > 0 && (
               <div className="flex justify-between text-queen-muted">
                 <span>Kitchen Tip</span>
@@ -512,45 +453,30 @@ export default function CheckoutFlow() {
             </div>
           </section>
 
-          {/* 2. Pickup or Delivery */}
+          {/* 2. Pickup Details */}
           <section className="rounded-none border border-queen-rose/35 bg-white p-6 sm:p-8">
             <h2 className="font-display text-xl font-extrabold text-queen-dark">
-              2. Pickup or Delivery
+              2. Pickup Details
             </h2>
 
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setFulfillment("pickup")}
-                className={`rounded-none border px-4 py-3.5 text-left transition-colors ${
-                  fulfillment === "pickup"
-                    ? "border-queen-pink bg-queen-blush text-queen-dark"
-                    : "border-queen-rose/40 bg-white text-queen-muted hover:border-queen-pink/60"
-                }`}
-              >
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-none border border-queen-pink bg-queen-blush px-4 py-3.5">
+              <div>
                 <p className="font-display text-sm font-bold uppercase tracking-wider text-queen-dark">
-                  Pickup
+                  Pickup at Taco Queen
                 </p>
                 <p className="mt-0.5 text-xs text-queen-muted">
-                  Ready in 15–20 mins · Free
+                  Ready in 15–20 mins · Free · {siteConfig.hours.days}{" "}
+                  {siteConfig.hours.time}
                 </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFulfillment("delivery")}
-                className={`rounded-none border px-4 py-3.5 text-left transition-colors ${
-                  fulfillment === "delivery"
-                    ? "border-queen-pink bg-queen-blush text-queen-dark"
-                    : "border-queen-rose/40 bg-white text-queen-muted hover:border-queen-pink/60"
-                }`}
+              </div>
+              <a
+                href={siteConfig.mapUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-bold uppercase tracking-wider text-queen-pink-dark underline underline-offset-4 hover:text-queen-pink"
               >
-                <p className="font-display text-sm font-bold uppercase tracking-wider text-queen-dark">
-                  Local Delivery
-                </p>
-                <p className="mt-0.5 text-xs text-queen-muted">
-                  30–40 mins · {formatPrice(DELIVERY_FEE)}
-                </p>
-              </button>
+                Directions
+              </a>
             </div>
 
             {/* Timing */}
@@ -604,129 +530,6 @@ export default function CheckoutFlow() {
               )}
             </div>
 
-            {/* Delivery Address Fields */}
-            {fulfillment === "delivery" && (
-              <div className="mt-5 space-y-4 border-t border-queen-rose/25 pt-5">
-                {addresses.length > 0 && (
-                  <div>
-                    <p className={LABEL_CLASS}>Saved Addresses</p>
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                      {addresses.map((addr) => (
-                        <button
-                          key={addr.id}
-                          type="button"
-                          onClick={() => setSelectedAddressId(addr.id)}
-                          className={`rounded-none border p-3 text-left text-xs transition-colors ${
-                            activeAddressId === addr.id
-                              ? "border-queen-pink bg-queen-blush"
-                              : "border-queen-rose/40 bg-white hover:border-queen-pink/60"
-                          }`}
-                        >
-                          <p className="font-display font-bold uppercase text-queen-dark">
-                            {addr.label}
-                          </p>
-                          <p className="mt-1 text-queen-muted">
-                            {addr.street}
-                            {addr.apt ? `, ${addr.apt}` : ""}
-                          </p>
-                          <p className="text-queen-muted">
-                            {addr.city}, {addr.state} {addr.zipCode}
-                          </p>
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAddressId("new")}
-                        className={`rounded-none border border-dashed p-3 text-left text-xs font-semibold transition-colors ${
-                          activeAddressId === "new"
-                            ? "border-queen-pink bg-queen-blush text-queen-pink-dark"
-                            : "border-queen-rose/60 text-queen-muted hover:border-queen-pink"
-                        }`}
-                      >
-                        + Use a different address
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {(!selectedSavedAddress || activeAddressId === "new") && (
-                  <div className="space-y-3.5">
-                    <div className="grid gap-3.5 sm:grid-cols-2">
-                      <div>
-                        <label htmlFor="del-street" className={LABEL_CLASS}>
-                          Street Address
-                        </label>
-                        <input
-                          id="del-street"
-                          type="text"
-                          required
-                          value={street}
-                          onChange={(e) => setStreet(e.target.value)}
-                          placeholder="1234 Main St"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="del-apt" className={LABEL_CLASS}>
-                          Apt / Suite
-                        </label>
-                        <input
-                          id="del-apt"
-                          type="text"
-                          value={apt}
-                          onChange={(e) => setApt(e.target.value)}
-                          placeholder="Optional"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
-                    <div className="grid gap-3.5 sm:grid-cols-3">
-                      <div>
-                        <label htmlFor="del-city" className={LABEL_CLASS}>
-                          City
-                        </label>
-                        <input
-                          id="del-city"
-                          type="text"
-                          required
-                          value={city}
-                          onChange={(e) => setCity(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="del-state" className={LABEL_CLASS}>
-                          State
-                        </label>
-                        <input
-                          id="del-state"
-                          type="text"
-                          required
-                          value={stateCode}
-                          onChange={(e) => setStateCode(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="del-zip" className={LABEL_CLASS}>
-                          Zip Code
-                        </label>
-                        <input
-                          id="del-zip"
-                          type="text"
-                          required
-                          value={zipCode}
-                          onChange={(e) => setZipCode(e.target.value)}
-                          placeholder="77001"
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Kitchen Instructions */}
             <div className="mt-5">
               <label htmlFor="checkout-notes" className={LABEL_CLASS}>
@@ -737,7 +540,7 @@ export default function CheckoutFlow() {
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Extra salsa verde, no onion on birria, gate code..."
+                placeholder="Extra salsa verde, no onion on birria, extra limes..."
                 className={INPUT_CLASS}
               />
             </div>
@@ -918,12 +721,6 @@ export default function CheckoutFlow() {
                 <span>Estimated Tax (8.25%)</span>
                 <span>{formatPrice(tax)}</span>
               </div>
-              {deliveryFee > 0 && (
-                <div className="flex justify-between text-queen-muted">
-                  <span>Delivery Fee</span>
-                  <span>{formatPrice(deliveryFee)}</span>
-                </div>
-              )}
               <div className="flex justify-between text-queen-muted">
                 <span>Kitchen Tip</span>
                 <span>{formatPrice(tip)}</span>
