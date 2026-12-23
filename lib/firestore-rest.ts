@@ -1,3 +1,4 @@
+import { FieldValue } from "firebase-admin/firestore";
 import {
   ALLOWED_MEDIA_FOLDERS,
   toMediaDocId,
@@ -5,6 +6,7 @@ import {
   type MediaFolder,
   type MediaStorageType,
 } from "@/data/media-manifest";
+import { getAdminDb } from "@/lib/firebase-admin";
 
 type FirestoreValue =
   | { stringValue: string }
@@ -249,6 +251,8 @@ export async function deleteFirestoreMedia(
 
 export interface StoreOrderRestInput {
   reference: string;
+  orderNumber?: string;
+  source?: "website" | "woocommerce" | "square_pos";
   customerName: string;
   customerEmail: string;
   customerPhone: string;
@@ -256,6 +260,14 @@ export interface StoreOrderRestInput {
   timing: string;
   deliveryAddress?: string;
   paymentMethod: "counter" | "card";
+  paymentMethodTitle?: string;
+  paymentStatus?: "pending" | "paid" | "failed" | "refunded";
+  squareOrderId?: string;
+  squarePaymentId?: string;
+  receiptUrl?: string;
+  cardBrand?: string;
+  cardLast4?: string;
+  shippingMethodTitle?: string;
   items: Array<{
     id: string;
     name: string;
@@ -275,10 +287,78 @@ export async function createFirestoreOrder(
   order: StoreOrderRestInput,
   idToken?: string
 ): Promise<boolean> {
+  const adminDb = getAdminDb();
+  if (adminDb) {
+    try {
+      const refId = order.reference.slice(0, 40);
+      await adminDb.collection("orders").doc(refId).set({
+        reference: refId,
+        orderNumber: (order.orderNumber ?? order.reference).slice(0, 40),
+        source: order.source ?? "website",
+        customerName: order.customerName.trim().slice(0, 120),
+        customerEmail: order.customerEmail.trim().toLowerCase().slice(0, 254),
+        customerPhone: order.customerPhone.trim().slice(0, 30),
+        fulfillment: order.fulfillment,
+        timing: order.timing.trim().slice(0, 60),
+        deliveryAddress: (order.deliveryAddress ?? "").trim().slice(0, 300),
+        paymentMethod: order.paymentMethod,
+        paymentMethodTitle: (
+          order.paymentMethodTitle ??
+          (order.paymentMethod === "card" ? "Credit Card" : "Pay at Pickup")
+        ).slice(0, 100),
+        ...(order.paymentStatus ? { paymentStatus: order.paymentStatus } : {}),
+        ...(order.squareOrderId
+          ? { squareOrderId: order.squareOrderId.slice(0, 120) }
+          : {}),
+        ...(order.squarePaymentId
+          ? { squarePaymentId: order.squarePaymentId.slice(0, 120) }
+          : {}),
+        ...(order.receiptUrl
+          ? { receiptUrl: order.receiptUrl.slice(0, 500) }
+          : {}),
+        ...(order.cardBrand ? { cardBrand: order.cardBrand.slice(0, 40) } : {}),
+        ...(order.cardLast4 ? { cardLast4: order.cardLast4.slice(0, 10) } : {}),
+        shippingMethodTitle: (
+          order.shippingMethodTitle ??
+          (order.fulfillment === "pickup"
+            ? "Local Pickup (Taco Queen)"
+            : "Local Delivery (Taco Queen)")
+        ).slice(0, 120),
+        status: "Preparing",
+        items: order.items.slice(0, 50).map((item, idx) => ({
+          id: String(item.id).slice(0, 100),
+          name: String(item.name).slice(0, 160),
+          quantity: Math.max(1, Math.min(100, Math.round(item.quantity))),
+          price: Number(item.price),
+          itemNumber: idx + 1,
+        })),
+        subtotal: Number(order.subtotal.toFixed(2)),
+        tax: Number(order.tax.toFixed(2)),
+        deliveryFee: Number(order.deliveryFee.toFixed(2)),
+        tip: Number(order.tip.toFixed(2)),
+        total: Number(order.total.toFixed(2)),
+        notes: (order.notes ?? "").trim().slice(0, 500),
+        userId: idToken && order.userId ? order.userId : "",
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (err) {
+      console.error(
+        "[Firebase Admin] Failed to create order, falling back to REST:",
+        err
+      );
+    }
+  }
+
   const docName = `${getDatabasePath()}/documents/orders/${order.reference}`;
 
   const fields: Record<string, FirestoreValue> = {
     reference: { stringValue: order.reference.slice(0, 40) },
+    orderNumber: {
+      stringValue: (order.orderNumber ?? order.reference).slice(0, 40),
+    },
+    source: { stringValue: order.source ?? "website" },
     customerName: { stringValue: order.customerName.trim().slice(0, 120) },
     customerEmail: {
       stringValue: order.customerEmail.trim().toLowerCase().slice(0, 254),
@@ -290,6 +370,20 @@ export async function createFirestoreOrder(
       stringValue: (order.deliveryAddress ?? "").trim().slice(0, 300),
     },
     paymentMethod: { stringValue: order.paymentMethod },
+    paymentMethodTitle: {
+      stringValue: (
+        order.paymentMethodTitle ??
+        (order.paymentMethod === "card" ? "Credit Card" : "Pay at Pickup")
+      ).slice(0, 100),
+    },
+    shippingMethodTitle: {
+      stringValue: (
+        order.shippingMethodTitle ??
+        (order.fulfillment === "pickup"
+          ? "Local Pickup (Taco Queen)"
+          : "Local Delivery (Taco Queen)")
+      ).slice(0, 120),
+    },
     status: { stringValue: "Preparing" },
     items: toFirestoreValue(
       order.items.slice(0, 50).map((item) => ({

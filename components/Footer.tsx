@@ -29,11 +29,11 @@ export default function Footer() {
         {/* 3-Column Main Grid */}
         <div className="grid gap-10 lg:grid-cols-3 lg:gap-0 lg:divide-x lg:divide-neutral-200">
           {/* Left Column: LINKS */}
-          <div className="lg:pr-10">
+          <div className="text-center lg:pr-10 lg:text-left">
             <h3 className="font-display text-lg font-extrabold uppercase tracking-wide text-black">
               LINKS
             </h3>
-            <div className="mt-6 grid grid-cols-2 gap-x-8 gap-y-4 text-sm">
+            <div className="mx-auto mt-6 grid max-w-xs grid-cols-2 gap-x-8 gap-y-4 text-sm lg:mx-0 lg:max-w-none">
               <ul className="space-y-4">
                 {LEFT_LINKS.map((item) => (
                   <li key={item.label}>
@@ -52,7 +52,7 @@ export default function Footer() {
                     {item.isCateringModal ? (
                       <CateringModal
                         triggerLabel={item.label}
-                        triggerClassName="cursor-pointer text-left text-neutral-800 transition-colors hover:text-queen-pink"
+                        triggerClassName="cursor-pointer text-center text-neutral-800 transition-colors hover:text-queen-pink lg:text-left"
                       />
                     ) : (
                       <Link
@@ -90,7 +90,7 @@ export default function Footer() {
           </div>
 
           {/* Right Column: OPENING HOURS & CONTACT US */}
-          <div className="lg:pl-10 lg:text-right">
+          <div className="text-center lg:pl-10 lg:text-right">
             <div>
               <h3 className="font-display text-lg font-extrabold uppercase tracking-wide text-black">
                 OPENING HOURS
@@ -180,7 +180,7 @@ export default function Footer() {
 
         {/* Copyright & Payment Methods */}
         <div className="mt-8 flex flex-col items-center justify-between gap-4 sm:flex-row">
-          <p className="text-xs text-neutral-500">
+          <p className="text-center text-xs text-neutral-500 sm:text-left">
             © 2024–2026 {siteConfig.name} — {siteConfig.tagline}. All rights reserved.
           </p>
           <div className="flex items-center gap-2.5" aria-label="Accepted payment methods">

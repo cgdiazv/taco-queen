@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 
 const SQUARE_SCOPES = [
   "MERCHANT_PROFILE_READ",
+  "CUSTOMERS_READ",
+  "CUSTOMERS_WRITE",
   "ITEMS_READ",
   "ITEMS_WRITE",
   "ORDERS_READ",

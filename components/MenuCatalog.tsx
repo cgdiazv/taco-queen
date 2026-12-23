@@ -138,7 +138,7 @@ export default function MenuCatalog() {
               setSelectedCategory("all");
               setSearchQuery("");
             }}
-            className="mt-5 rounded-none bg-queen-pink px-6 py-2.5 text-sm font-semibold text-white hover:bg-queen-pink-dark"
+            className="mt-5 w-full rounded-none bg-queen-pink px-6 py-2.5 text-sm font-semibold text-white hover:bg-queen-pink-dark sm:w-auto"
           >
             Reset Filters
           </button>

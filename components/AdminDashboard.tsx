@@ -33,9 +33,87 @@ import { db } from "@/lib/firebase";
 
 const ADMIN_EMAILS = new Set(["info@tacoqueens.com", "cgdiazv@gmail.com"]);
 
-type AdminSection = "orders" | "products" | "media" | "square";
+type AdminSection = "orders" | "customers" | "products" | "media" | "square";
 type StatusFilter = "All" | OrderStatus;
+type CustomerSourceFilter = "all" | "website" | "square_pos" | "both";
 type ProductCategoryFilter = "all" | MenuCategoryId;
+
+interface AdminCustomer {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  userId: string;
+  squareCustomerId: string;
+  source: "website" | "square_pos" | "both";
+  orderCount: number;
+  totalSpent: number;
+  notes: string;
+  lastOrderFormatted: string;
+  updatedFormatted: string;
+}
+
+interface AdminCustomerApiItem {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  userId: string;
+  squareCustomerId: string;
+  source: "website" | "square_pos" | "both";
+  orderCount: number;
+  totalSpent: number;
+  notes: string;
+  lastOrderAtIso: string | null;
+  updatedAtIso: string | null;
+}
+
+function formatIsoDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function mapApiCustomer(c: AdminCustomerApiItem): AdminCustomer {
+  return {
+    id: c.id,
+    name: c.name || "Guest",
+    email: c.email || "",
+    phone: c.phone || "",
+    userId: c.userId || "",
+    squareCustomerId: c.squareCustomerId || "",
+    source:
+      c.source === "square_pos" || c.source === "both" ? c.source : "website",
+    orderCount: typeof c.orderCount === "number" ? c.orderCount : 0,
+    totalSpent: typeof c.totalSpent === "number" ? c.totalSpent : 0,
+    notes: c.notes || "",
+    lastOrderFormatted: formatIsoDate(c.lastOrderAtIso),
+    updatedFormatted: formatIsoDate(c.updatedAtIso),
+  };
+}
+
+async function readJsonResponse<T>(response: Response): Promise<T> {
+  const raw = await response.text();
+  if (!raw.trim()) {
+    throw new Error(
+      `Server returned HTTP ${response.status} with an empty response. Check Vercel/server logs or redeploy.`
+    );
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new Error(
+      `Server returned HTTP ${response.status} (non-JSON response).`
+    );
+  }
+}
 
 interface AdminOrder {
   id: string;
@@ -47,15 +125,27 @@ interface AdminOrder {
   timing: string;
   deliveryAddress?: string;
   paymentMethod: "counter" | "card";
+  paymentMethodTitle?: string;
+  paymentStatus?: string;
+  receiptUrl?: string;
+  squarePaymentId?: string;
+  shippingMethodTitle?: string;
   status: OrderStatus;
   items: OrderLineItem[];
   subtotal: number;
   tax: number;
   deliveryFee: number;
   tip: number;
+  cartDiscountAmount?: number;
+  discountAmount?: number;
+  refundAmount?: number;
+  couponCode?: string;
   total: number;
   notes?: string;
   userId?: string;
+  billingCompany?: string;
+  billingFullAddress?: string;
+  shippingFullAddress?: string;
   dateFormatted: string;
 }
 
@@ -159,11 +249,13 @@ function getInitialSquareCallback(): {
   const section: AdminSection =
     rawSection === "square"
       ? "square"
-      : rawSection === "products"
-        ? "products"
-        : rawSection === "media"
-          ? "media"
-          : "orders";
+      : rawSection === "customers"
+        ? "customers"
+        : rawSection === "products"
+          ? "products"
+          : rawSection === "media"
+            ? "media"
+            : "orders";
   const squareResult = params.get("square");
 
   if (squareResult === "connected") {
@@ -239,6 +331,21 @@ export default function AdminDashboard() {
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
 
+  // Customers Table State
+  const [customers, setCustomers] = useState<AdminCustomer[]>([]);
+  const [customersLoading, setCustomersLoading] = useState(true);
+  const [customersError, setCustomersError] = useState<string | null>(null);
+  const [customerSourceFilter, setCustomerSourceFilter] =
+    useState<CustomerSourceFilter>("all");
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [customersSyncing, setCustomersSyncing] = useState(false);
+  const [customersBackfilling, setCustomersBackfilling] = useState(false);
+  const [customersFeedback, setCustomersFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const [customersRefreshKey, setCustomersRefreshKey] = useState(0);
+
   // Products Table State
   const [productCategoryFilter, setProductCategoryFilter] =
     useState<ProductCategoryFilter>("all");
@@ -273,6 +380,7 @@ export default function AdminDashboard() {
     const activeUser = firebaseUser;
     let isMounted = true;
     let unsubOrders: (() => void) | null = null;
+    let unsubCustomers: (() => void) | null = null;
     let unsubSquare: (() => void) | null = null;
 
     async function subscribeAdminData() {
@@ -305,6 +413,30 @@ export default function AdminDashboard() {
                 ? rawStatus
                 : "Preparing";
 
+            const billingParts = [
+              typeof d.billingAddress === "string" ? d.billingAddress : "",
+              [
+                typeof d.billingCity === "string" ? d.billingCity : "",
+                typeof d.billingState === "string" ? d.billingState : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+              typeof d.billingPostcode === "string" ? d.billingPostcode : "",
+              typeof d.billingCountry === "string" ? d.billingCountry : "",
+            ].filter(Boolean);
+
+            const shippingParts = [
+              typeof d.shippingAddress === "string" ? d.shippingAddress : "",
+              [
+                typeof d.shippingCity === "string" ? d.shippingCity : "",
+                typeof d.shippingState === "string" ? d.shippingState : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+              typeof d.shippingPostcode === "string" ? d.shippingPostcode : "",
+              typeof d.shippingCountry === "string" ? d.shippingCountry : "",
+            ].filter(Boolean);
+
             return {
               id: docSnap.id,
               reference: String(d.reference ?? docSnap.id),
@@ -318,6 +450,27 @@ export default function AdminDashboard() {
                   ? d.deliveryAddress
                   : undefined,
               paymentMethod: d.paymentMethod === "card" ? "card" : "counter",
+              paymentMethodTitle:
+                typeof d.paymentMethodTitle === "string" && d.paymentMethodTitle
+                  ? d.paymentMethodTitle
+                  : undefined,
+              paymentStatus:
+                typeof d.paymentStatus === "string" && d.paymentStatus
+                  ? d.paymentStatus
+                  : undefined,
+              receiptUrl:
+                typeof d.receiptUrl === "string" && d.receiptUrl
+                  ? d.receiptUrl
+                  : undefined,
+              squarePaymentId:
+                typeof d.squarePaymentId === "string" && d.squarePaymentId
+                  ? d.squarePaymentId
+                  : undefined,
+              shippingMethodTitle:
+                typeof d.shippingMethodTitle === "string" &&
+                d.shippingMethodTitle
+                  ? d.shippingMethodTitle
+                  : undefined,
               status,
               items: Array.isArray(d.items)
                 ? (d.items as OrderLineItem[])
@@ -327,11 +480,38 @@ export default function AdminDashboard() {
               deliveryFee:
                 typeof d.deliveryFee === "number" ? d.deliveryFee : 0,
               tip: typeof d.tip === "number" ? d.tip : 0,
+              cartDiscountAmount:
+                typeof d.cartDiscountAmount === "number" &&
+                d.cartDiscountAmount > 0
+                  ? d.cartDiscountAmount
+                  : undefined,
+              discountAmount:
+                typeof d.discountAmount === "number" && d.discountAmount > 0
+                  ? d.discountAmount
+                  : undefined,
+              refundAmount:
+                typeof d.refundAmount === "number" && d.refundAmount > 0
+                  ? d.refundAmount
+                  : undefined,
+              couponCode:
+                typeof d.couponCode === "string" && d.couponCode
+                  ? d.couponCode
+                  : undefined,
               total: typeof d.total === "number" ? d.total : 0,
               notes:
                 typeof d.notes === "string" && d.notes ? d.notes : undefined,
               userId:
                 typeof d.userId === "string" && d.userId ? d.userId : undefined,
+              billingCompany:
+                typeof d.billingCompany === "string" && d.billingCompany
+                  ? d.billingCompany
+                  : undefined,
+              billingFullAddress:
+                billingParts.length > 0 ? billingParts.join(" · ") : undefined,
+              shippingFullAddress:
+                shippingParts.length > 0
+                  ? shippingParts.join(" · ")
+                  : undefined,
               dateFormatted: formatOrderDate(
                 d.createdAt as Timestamp | undefined
               ),
@@ -345,6 +525,104 @@ export default function AdminDashboard() {
           if (!isMounted) return;
           setOrdersError(formatFirebaseError(err));
           setOrdersLoading(false);
+        }
+      );
+
+      // Load customers via server-side Admin SDK endpoint (works even before
+      // Firestore client rules are re-published) and also attach live snapshot.
+      let loadedCustomersFromApi = false;
+      try {
+        const idToken = await activeUser.getIdToken();
+        const res = await fetch("/api/admin/customers", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const payload = await readJsonResponse<{
+          customers?: AdminCustomerApiItem[];
+          error?: string;
+        }>(res);
+        if (!res.ok) {
+          throw new Error(payload.error || "Failed to load customers.");
+        }
+        if (isMounted && Array.isArray(payload.customers)) {
+          setCustomers(payload.customers.map(mapApiCustomer));
+          setCustomersError(null);
+          setCustomersLoading(false);
+          loadedCustomersFromApi = true;
+        }
+      } catch (err) {
+        if (isMounted) {
+          setCustomersError(
+            err instanceof Error ? err.message : "Failed to load customers."
+          );
+          setCustomersLoading(false);
+        }
+      }
+
+      if (!isMounted) return;
+
+      const customersQuery = query(
+        collection(activeDb, "customers"),
+        orderBy("updatedAt", "desc")
+      );
+
+      unsubCustomers = onSnapshot(
+        customersQuery,
+        (snapshot) => {
+          if (!isMounted) return;
+          const parsed: AdminCustomer[] = snapshot.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const rawSource = String(d.source ?? "website");
+            const source: AdminCustomer["source"] =
+              rawSource === "square_pos" || rawSource === "both"
+                ? rawSource
+                : "website";
+
+            return {
+              id: docSnap.id,
+              name:
+                typeof d.name === "string" && d.name.trim()
+                  ? d.name.trim()
+                  : "Guest",
+              email: typeof d.email === "string" ? d.email : "",
+              phone: typeof d.phone === "string" ? d.phone : "",
+              userId: typeof d.userId === "string" ? d.userId : "",
+              squareCustomerId:
+                typeof d.squareCustomerId === "string"
+                  ? d.squareCustomerId
+                  : "",
+              source,
+              orderCount:
+                typeof d.orderCount === "number" &&
+                Number.isFinite(d.orderCount)
+                  ? d.orderCount
+                  : 0,
+              totalSpent:
+                typeof d.totalSpent === "number" &&
+                Number.isFinite(d.totalSpent)
+                  ? d.totalSpent
+                  : 0,
+              notes: typeof d.notes === "string" ? d.notes : "",
+              lastOrderFormatted: d.lastOrderAt
+                ? formatOrderDate(d.lastOrderAt as Timestamp)
+                : "—",
+              updatedFormatted: formatOrderDate(
+                d.updatedAt as Timestamp | undefined
+              ),
+            };
+          });
+          setCustomers(parsed);
+          setCustomersError(null);
+          setCustomersLoading(false);
+        },
+        (err) => {
+          if (!isMounted) return;
+          // If server API already loaded customers cleanly, don't clobber with
+          // a client-side permission error while Firestore rules propagate.
+          if (!loadedCustomersFromApi) {
+            setCustomersError(formatFirebaseError(err));
+            setCustomersLoading(false);
+          }
         }
       );
 
@@ -393,6 +671,7 @@ export default function AdminDashboard() {
     return () => {
       isMounted = false;
       if (unsubOrders) unsubOrders();
+      if (unsubCustomers) unsubCustomers();
       if (unsubSquare) unsubSquare();
     };
   }, [
@@ -400,6 +679,7 @@ export default function AdminDashboard() {
     firebaseUser,
     initialOAuth.connectedSettings,
     ordersRefreshKey,
+    customersRefreshKey,
   ]);
 
   const filteredOrders = useMemo(() => {
@@ -411,6 +691,7 @@ export default function AdminDashboard() {
         !q ||
         order.reference.toLowerCase().includes(q) ||
         order.customerName.toLowerCase().includes(q) ||
+        order.customerEmail.toLowerCase().includes(q) ||
         order.customerPhone.toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
@@ -430,6 +711,35 @@ export default function AdminDashboard() {
       return matchesCat && matchesQuery;
     });
   }, [products, productCategoryFilter, productSearchQuery]);
+
+  const filteredCustomers = useMemo(() => {
+    const q = customerSearchQuery.trim().toLowerCase();
+    return customers.filter((customer) => {
+      const matchesSource =
+        customerSourceFilter === "all" ||
+        customer.source === customerSourceFilter;
+      const matchesQuery =
+        !q ||
+        customer.name.toLowerCase().includes(q) ||
+        customer.email.toLowerCase().includes(q) ||
+        customer.phone.toLowerCase().includes(q) ||
+        customer.squareCustomerId.toLowerCase().includes(q);
+      return matchesSource && matchesQuery;
+    });
+  }, [customers, customerSourceFilter, customerSearchQuery]);
+
+  const customerStats = useMemo(() => {
+    const squareSynced = customers.filter((c) =>
+      Boolean(c.squareCustomerId)
+    ).length;
+    const website = customers.filter(
+      (c) => c.source === "website" || c.source === "both"
+    ).length;
+    const squarePos = customers.filter(
+      (c) => c.source === "square_pos" || c.source === "both"
+    ).length;
+    return { total: customers.length, squareSynced, website, squarePos };
+  }, [customers]);
 
   const stats = useMemo(() => {
     const preparing = orders.filter((o) => o.status === "Preparing").length;
@@ -478,6 +788,92 @@ export default function AdminDashboard() {
       setOrdersError(formatFirebaseError(err));
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleSyncSquareCustomers() {
+    if (!firebaseUser) return;
+    setCustomersSyncing(true);
+    setCustomersFeedback(null);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const response = await fetch("/api/admin/customers", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action: "sync-square" }),
+      });
+      const data = await readJsonResponse<{
+        customers?: AdminCustomerApiItem[];
+        message?: string;
+        error?: string;
+      }>(response);
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to sync customers with Square.");
+      }
+      if (Array.isArray(data.customers)) {
+        setCustomers(data.customers.map(mapApiCustomer));
+        setCustomersError(null);
+      }
+      setCustomersFeedback({
+        type: "success",
+        message: data.message || "Square customer sync complete.",
+      });
+    } catch (err) {
+      setCustomersFeedback({
+        type: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to sync customers with Square.",
+      });
+    } finally {
+      setCustomersSyncing(false);
+    }
+  }
+
+  async function handleBackfillCustomers() {
+    if (!firebaseUser) return;
+    setCustomersBackfilling(true);
+    setCustomersFeedback(null);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const response = await fetch("/api/admin/customers", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action: "backfill-orders" }),
+      });
+      const data = await readJsonResponse<{
+        customers?: AdminCustomerApiItem[];
+        message?: string;
+        error?: string;
+      }>(response);
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to import customers from orders.");
+      }
+      if (Array.isArray(data.customers)) {
+        setCustomers(data.customers.map(mapApiCustomer));
+        setCustomersError(null);
+      }
+      setCustomersFeedback({
+        type: "success",
+        message: data.message || "Imported customers from orders.",
+      });
+    } catch (err) {
+      setCustomersFeedback({
+        type: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to import customers from orders.",
+      });
+    } finally {
+      setCustomersBackfilling(false);
     }
   }
 
@@ -866,6 +1262,46 @@ export default function AdminDashboard() {
         <button
           type="button"
           onClick={() => {
+            setActiveSection("customers");
+            setSidebarOpen(false);
+          }}
+          className={`flex w-full items-center justify-between px-6 py-4 text-left font-display text-xs font-bold uppercase tracking-wider transition-colors ${
+            activeSection === "customers"
+              ? "bg-queen-pink text-white"
+              : "text-white/80 hover:bg-white/10 hover:text-white"
+          }`}
+        >
+          <span className="inline-flex items-center gap-3">
+            <svg
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            Customers
+          </span>
+          <span
+            className={`px-2 py-0.5 text-[11px] font-bold ${
+              activeSection === "customers"
+                ? "bg-white/20 text-white"
+                : "bg-white/10 text-queen-rose"
+            }`}
+          >
+            {customers.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
             setActiveSection("products");
             setSidebarOpen(false);
           }}
@@ -1042,11 +1478,13 @@ export default function AdminDashboard() {
             <h1 className="font-display text-xl font-extrabold tracking-tight text-queen-dark sm:text-2xl">
               {activeSection === "orders"
                 ? "Orders"
-                : activeSection === "products"
-                  ? "Products"
-                  : activeSection === "media"
-                    ? "Media"
-                    : "Square Connection"}
+                : activeSection === "customers"
+                  ? "Customers"
+                  : activeSection === "products"
+                    ? "Products"
+                    : activeSection === "media"
+                      ? "Media"
+                      : "Square Connection"}
             </h1>
           </div>
 
@@ -1172,8 +1610,11 @@ export default function AdminDashboard() {
                   <table className="w-full border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-queen-rose/35 bg-queen-blush/40 font-display text-xs font-bold uppercase tracking-wider text-queen-dark">
-                        <th className="px-5 py-4">Order</th>
+                        <th className="px-5 py-4">Order #</th>
                         <th className="px-5 py-4">Date</th>
+                        <th className="px-5 py-4">Customer</th>
+                        <th className="px-5 py-4">Phone</th>
+                        <th className="px-5 py-4">Email</th>
                         <th className="px-5 py-4">Status</th>
                         <th className="px-5 py-4 text-right">Total</th>
                       </tr>
@@ -1189,7 +1630,7 @@ export default function AdminDashboard() {
                         return (
                           <Fragment key={order.id}>
                             <tr className="transition-colors hover:bg-queen-blush/20">
-                              <td className="px-5 py-4">
+                              <td className="whitespace-nowrap px-5 py-4 align-top">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1200,7 +1641,7 @@ export default function AdminDashboard() {
                                   className="text-left focus:outline-none"
                                 >
                                   <p className="font-display font-extrabold text-queen-pink hover:underline">
-                                    #{order.reference} · {order.customerName}
+                                    #{order.reference}
                                   </p>
                                   <p className="mt-0.5 text-xs text-queen-muted">
                                     {itemCount}{" "}
@@ -1215,10 +1656,37 @@ export default function AdminDashboard() {
                                   </p>
                                 </button>
                               </td>
-                              <td className="whitespace-nowrap px-5 py-4 text-queen-muted">
+                              <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
                                 {order.dateFormatted}
                               </td>
-                              <td className="px-5 py-4">
+                              <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                                {order.customerName}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                                {order.customerPhone ? (
+                                  <a
+                                    href={`tel:${order.customerPhone.replace(/[^\d+]/g, "")}`}
+                                    className="hover:text-queen-pink hover:underline"
+                                  >
+                                    {order.customerPhone}
+                                  </a>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                                {order.customerEmail ? (
+                                  <a
+                                    href={`mailto:${order.customerEmail}`}
+                                    className="hover:text-queen-pink hover:underline"
+                                  >
+                                    {order.customerEmail}
+                                  </a>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td className="px-5 py-4 align-top">
                                 <select
                                   aria-label={`Status for order ${order.reference}`}
                                   value={order.status}
@@ -1241,14 +1709,14 @@ export default function AdminDashboard() {
                                   ))}
                                 </select>
                               </td>
-                              <td className="whitespace-nowrap px-5 py-4 text-right font-display font-extrabold text-queen-dark">
+                              <td className="whitespace-nowrap px-5 py-4 text-right align-top font-display font-extrabold text-queen-dark">
                                 {formatPrice(order.total)}
                               </td>
                             </tr>
 
                             {isExpanded && (
                               <tr className="bg-queen-blush/25">
-                                <td colSpan={4} className="px-6 py-5">
+                                <td colSpan={7} className="px-6 py-5">
                                   <div className="grid gap-6 md:grid-cols-2">
                                     <div>
                                       <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-dark">
@@ -1262,6 +1730,11 @@ export default function AdminDashboard() {
                                           >
                                             <span>
                                               {item.quantity} × {item.name}
+                                              {item.sku ? (
+                                                <span className="ml-1.5 text-xs text-queen-muted">
+                                                  ({item.sku})
+                                                </span>
+                                              ) : null}
                                             </span>
                                             <span className="font-semibold">
                                               {formatPrice(
@@ -1284,7 +1757,7 @@ export default function AdminDashboard() {
                                         </div>
                                         {order.deliveryFee > 0 && (
                                           <div className="flex justify-between">
-                                            <span>Delivery Fee</span>
+                                            <span>Delivery / Shipping</span>
                                             <span>
                                               {formatPrice(order.deliveryFee)}
                                             </span>
@@ -1298,6 +1771,35 @@ export default function AdminDashboard() {
                                             </span>
                                           </div>
                                         )}
+                                        {order.cartDiscountAmount && (
+                                          <div className="flex justify-between text-emerald-700">
+                                            <span>Cart Discount</span>
+                                            <span>
+                                              -{formatPrice(order.cartDiscountAmount)}
+                                            </span>
+                                          </div>
+                                        )}
+                                        {order.discountAmount && (
+                                          <div className="flex justify-between text-emerald-700">
+                                            <span>
+                                              Discount
+                                              {order.couponCode
+                                                ? ` (${order.couponCode})`
+                                                : ""}
+                                            </span>
+                                            <span>
+                                              -{formatPrice(order.discountAmount)}
+                                            </span>
+                                          </div>
+                                        )}
+                                        {order.refundAmount && (
+                                          <div className="flex justify-between text-rose-700">
+                                            <span>Refunded</span>
+                                            <span>
+                                              -{formatPrice(order.refundAmount)}
+                                            </span>
+                                          </div>
+                                        )}
                                       </div>
                                     </div>
 
@@ -1308,26 +1810,74 @@ export default function AdminDashboard() {
                                       <p className="text-queen-dark">
                                         <strong>Name:</strong>{" "}
                                         {order.customerName}
+                                        {order.billingCompany
+                                          ? ` (${order.billingCompany})`
+                                          : ""}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Phone:</strong>{" "}
-                                        <a
-                                          href={`tel:${order.customerPhone.replace(/[^\d+]/g, "")}`}
-                                          className="text-queen-pink hover:underline"
-                                        >
-                                          {order.customerPhone}
-                                        </a>
+                                        {order.customerPhone ? (
+                                          <a
+                                            href={`tel:${order.customerPhone.replace(/[^\d+]/g, "")}`}
+                                            className="text-queen-pink hover:underline"
+                                          >
+                                            {order.customerPhone}
+                                          </a>
+                                        ) : (
+                                          <span className="text-queen-muted">
+                                            —
+                                          </span>
+                                        )}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Email:</strong>{" "}
-                                        {order.customerEmail}
+                                        {order.customerEmail || "—"}
                                       </p>
                                       <p className="text-queen-dark">
                                         <strong>Payment:</strong>{" "}
-                                        {order.paymentMethod === "card"
-                                          ? "Online Card / Wallet"
-                                          : "Pay at Pickup"}
+                                        {order.paymentMethodTitle ||
+                                          (order.paymentMethod === "card"
+                                            ? "Online Card / Wallet"
+                                            : "Pay at Pickup")}
+                                        {order.paymentStatus === "paid" && (
+                                          <span className="ml-2 inline-block border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold uppercase text-emerald-800">
+                                            Paid
+                                          </span>
+                                        )}
                                       </p>
+                                      {order.receiptUrl && (
+                                        <p className="text-queen-dark">
+                                          <strong>Square Receipt:</strong>{" "}
+                                          <a
+                                            href={order.receiptUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-queen-pink hover:underline"
+                                          >
+                                            View Receipt →
+                                          </a>
+                                        </p>
+                                      )}
+                                      {order.shippingMethodTitle && (
+                                        <p className="text-queen-dark">
+                                          <strong>Shipping Method:</strong>{" "}
+                                          {order.shippingMethodTitle}
+                                        </p>
+                                      )}
+                                      {order.billingFullAddress && (
+                                        <p className="text-queen-dark">
+                                          <strong>Billing Address:</strong>{" "}
+                                          {order.billingFullAddress}
+                                        </p>
+                                      )}
+                                      {order.shippingFullAddress &&
+                                        order.shippingFullAddress !==
+                                          order.billingFullAddress && (
+                                          <p className="text-queen-dark">
+                                            <strong>Shipping Address:</strong>{" "}
+                                            {order.shippingFullAddress}
+                                          </p>
+                                        )}
                                       {order.deliveryAddress && (
                                         <p className="text-queen-dark">
                                           <strong>Delivery Address:</strong>{" "}
@@ -1347,6 +1897,263 @@ export default function AdminDashboard() {
                           </Fragment>
                         );
                       })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* CUSTOMERS SECTION */}
+          {activeSection === "customers" && (
+            <div className="space-y-6">
+              {/* KPI Strip */}
+              <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+                <div className="rounded-none border border-queen-rose/35 bg-white p-5">
+                  <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
+                    Total Customers
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-extrabold text-queen-dark">
+                    {customerStats.total}
+                  </p>
+                </div>
+                <div className="rounded-none border border-queen-rose/35 bg-white p-5">
+                  <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
+                    Square Synced
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-extrabold text-emerald-700">
+                    {customerStats.squareSynced}
+                  </p>
+                </div>
+                <div className="rounded-none border border-queen-rose/35 bg-white p-5">
+                  <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
+                    Website Buyers
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-extrabold text-queen-pink">
+                    {customerStats.website}
+                  </p>
+                </div>
+                <div className="rounded-none border border-queen-rose/35 bg-white p-5">
+                  <p className="font-display text-xs font-bold uppercase tracking-wider text-queen-muted">
+                    Square POS
+                  </p>
+                  <p className="mt-2 font-display text-3xl font-extrabold text-queen-dark">
+                    {customerStats.squarePos}
+                  </p>
+                </div>
+              </div>
+
+              {/* Filters, Search & Square Sync Controls */}
+              <div className="flex flex-col gap-4 rounded-none border border-queen-rose/35 bg-white p-4 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "website", label: "Website" },
+                      { id: "square_pos", label: "Square POS" },
+                      { id: "both", label: "Both" },
+                    ] as const
+                  ).map((filter) => (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      onClick={() => setCustomerSourceFilter(filter.id)}
+                      className={`rounded-none px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors ${
+                        customerSourceFilter === filter.id
+                          ? "bg-queen-pink text-white"
+                          : "bg-queen-blush/60 text-queen-dark hover:bg-queen-blush"
+                      }`}
+                    >
+                      {filter.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <div className="w-full sm:w-60">
+                    <label htmlFor="admin-customer-search" className="sr-only">
+                      Search customers
+                    </label>
+                    <input
+                      id="admin-customer-search"
+                      type="search"
+                      value={customerSearchQuery}
+                      onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                      placeholder="Search name, phone, email..."
+                      className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleBackfillCustomers()}
+                      disabled={customersBackfilling || customersSyncing}
+                      className="rounded-none border border-queen-dark/25 bg-white px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-queen-dark transition-colors hover:border-queen-pink hover:text-queen-pink disabled:opacity-60"
+                    >
+                      {customersBackfilling
+                        ? "Importing..."
+                        : "Import from Orders"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncSquareCustomers()}
+                      disabled={customersSyncing || customersBackfilling}
+                      className="rounded-none bg-queen-dark px-4 py-2 font-display text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink disabled:opacity-60"
+                    >
+                      {customersSyncing ? "Syncing..." : "Sync with Square"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {customersFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-none border px-4 py-3 text-sm font-medium ${
+                    customersFeedback.type === "success"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  {customersFeedback.message}
+                </div>
+              )}
+
+              {customersError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800"
+                >
+                  <span>{customersError}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomersError(null);
+                      setCustomersLoading(true);
+                      setCustomersRefreshKey((k) => k + 1);
+                    }}
+                    className="rounded-none border border-rose-300 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-rose-800 hover:bg-rose-100"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {/* Customers Table */}
+              <div className="overflow-x-auto rounded-none border border-queen-rose/35 bg-white">
+                {customersLoading ? (
+                  <div className="p-8">
+                    <div className="h-40 animate-pulse bg-queen-blush/50" />
+                  </div>
+                ) : filteredCustomers.length === 0 ? (
+                  <div className="px-6 py-16 text-center">
+                    <p className="font-display text-lg font-bold text-queen-dark">
+                      No customers yet
+                    </p>
+                    <p className="mt-1 text-sm text-queen-muted">
+                      Customers are added automatically on checkout, or click{" "}
+                      <strong>Import from Orders</strong> /{" "}
+                      <strong>Sync with Square</strong> above.
+                    </p>
+                  </div>
+                ) : (
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-queen-rose/35 bg-queen-blush/40 font-display text-xs font-bold uppercase tracking-wider text-queen-dark">
+                        <th className="px-5 py-4">Customer</th>
+                        <th className="px-5 py-4">Phone</th>
+                        <th className="px-5 py-4">Email</th>
+                        <th className="px-5 py-4">Source</th>
+                        <th className="px-5 py-4">Square POS</th>
+                        <th className="px-5 py-4">Orders</th>
+                        <th className="px-5 py-4 text-right">Total Spent</th>
+                        <th className="w-24 px-5 py-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-queen-rose/25">
+                      {filteredCustomers.map((customer) => (
+                        <tr
+                          key={customer.id}
+                          className="transition-colors hover:bg-queen-blush/20"
+                        >
+                          <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                            {customer.name}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                            {customer.phone ? (
+                              <a
+                                href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`}
+                                className="hover:text-queen-pink hover:underline"
+                              >
+                                {customer.phone}
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                            {customer.email ? (
+                              <a
+                                href={`mailto:${customer.email}`}
+                                className="hover:text-queen-pink hover:underline"
+                              >
+                                {customer.email}
+                              </a>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 align-top">
+                            <span className="inline-block border border-queen-rose/45 bg-queen-blush/40 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-queen-dark">
+                              {customer.source === "both"
+                                ? "Website & POS"
+                                : customer.source === "square_pos"
+                                  ? "Square POS"
+                                  : "Website"}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 align-top">
+                            {customer.squareCustomerId ? (
+                              <span className="inline-block border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-emerald-800">
+                                Synced
+                              </span>
+                            ) : (
+                              <span className="inline-block border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-800">
+                                Pending
+                              </span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 align-top text-queen-muted">
+                            {customer.orderCount}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-4 text-right align-top font-display font-extrabold text-queen-dark">
+                            {formatPrice(customer.totalSpent)}
+                          </td>
+                          <td className="whitespace-nowrap px-5 py-3 text-right align-top">
+                            <Link
+                              href={`/admin/customers/${customer.id}`}
+                              aria-label={`Edit ${customer.name}`}
+                              title={`Edit ${customer.name}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-none border border-queen-rose/50 bg-white text-queen-dark transition-colors hover:border-queen-pink hover:bg-queen-pink hover:text-white"
+                            >
+                              <svg
+                                className="h-4 w-4"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth={2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                              </svg>
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 )}

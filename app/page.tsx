@@ -27,7 +27,7 @@ export default function HomePage() {
             </div>
             <Link
               href="/menu"
-              className="inline-flex items-center gap-2 rounded-none bg-queen-dark px-6 py-3 text-sm font-semibold text-white transition-all hover:bg-queen-pink"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-none bg-queen-dark px-6 py-3 text-sm font-semibold text-white transition-all hover:bg-queen-pink sm:w-auto"
             >
               See Full Menu
               <span aria-hidden="true">→</span>
@@ -157,7 +157,7 @@ export default function HomePage() {
                       href={siteConfig.mapUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-6 inline-flex w-fit items-center gap-2 rounded-none bg-queen-pink px-5 py-2.5 text-xs font-semibold text-white transition-all hover:bg-queen-pink-dark"
+                      className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-none bg-queen-pink px-5 py-2.5 text-xs font-semibold text-white transition-all hover:bg-queen-pink-dark sm:w-fit"
                     >
                       Open in Google Maps
                       <span aria-hidden="true">→</span>

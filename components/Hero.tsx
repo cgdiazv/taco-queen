@@ -71,17 +71,17 @@ export default function Hero() {
           </p>
 
           {/* Primary CTAs */}
-          <div className="flex flex-wrap items-center justify-center gap-4 pt-1">
+          <div className="flex flex-col items-center justify-center gap-3 pt-1 sm:flex-row sm:flex-wrap sm:gap-4">
             <Link
               href="/menu"
-              className="inline-flex items-center justify-center gap-2 rounded-none bg-queen-pink px-8 py-4 text-sm font-semibold text-white shadow-lg shadow-queen-pink/35 transition-all hover:-translate-y-0.5 hover:bg-queen-pink-dark hover:shadow-xl sm:text-base"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-none bg-queen-pink px-8 py-4 text-sm font-semibold text-white shadow-lg shadow-queen-pink/35 transition-all hover:-translate-y-0.5 hover:bg-queen-pink-dark hover:shadow-xl sm:w-auto sm:text-base"
             >
               Explore Full Menu
               <span aria-hidden="true">→</span>
             </Link>
             <Link
               href="/#visit"
-              className="inline-flex items-center justify-center gap-2 rounded-none border-2 border-white/40 bg-white/10 px-7 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition-all hover:border-white hover:bg-white hover:text-queen-dark sm:text-base"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-none border-2 border-white/40 bg-white/10 px-7 py-3.5 text-sm font-semibold text-white backdrop-blur-sm transition-all hover:border-white hover:bg-white hover:text-queen-dark sm:w-auto sm:text-base"
             >
               Hours &amp; Location
             </Link>

@@ -210,6 +210,80 @@ export async function getValidSquareConnection(): Promise<SquareConnectionRecord
   }
 }
 
+export interface SquareCheckoutConfig {
+  enabled: boolean;
+  environment: SquareEnvironment;
+  applicationId: string;
+  locationId: string;
+  sdkUrl: string;
+  syncOrders: boolean;
+  acceptOnlinePayments: boolean;
+}
+
+export async function getSquareCheckoutConfig(): Promise<SquareCheckoutConfig> {
+  const conn = await getValidSquareConnection();
+  const { appId: envAppId } = getSquareAppCredentials();
+  const adminDb = getAdminDb();
+
+  let acceptOnlinePayments = true;
+  let syncOrders = true;
+  let settingsLocationId = "";
+  let settingsAppId = "";
+
+  if (adminDb) {
+    try {
+      const settingsSnap = await adminDb
+        .collection("settings")
+        .doc("square")
+        .get();
+      if (settingsSnap.exists) {
+        const s = settingsSnap.data();
+        if (typeof s?.acceptOnlinePayments === "boolean") {
+          acceptOnlinePayments = s.acceptOnlinePayments;
+        }
+        if (typeof s?.syncOrders === "boolean") {
+          syncOrders = s.syncOrders;
+        }
+        if (typeof s?.locationId === "string" && s.locationId.trim()) {
+          settingsLocationId = s.locationId.trim();
+        }
+        if (typeof s?.applicationId === "string" && s.applicationId.trim()) {
+          settingsAppId = s.applicationId.trim();
+        }
+      }
+    } catch {
+      // Fall back to connection record defaults
+    }
+  }
+
+  const environment: SquareEnvironment =
+    conn?.environment ??
+    (process.env.SQUARE_ENVIRONMENT?.trim().toLowerCase() === "production"
+      ? "production"
+      : "sandbox");
+
+  const applicationId = conn?.applicationId || settingsAppId || envAppId || "";
+  const locationId = settingsLocationId || conn?.locationId || "";
+  const sdkUrl =
+    environment === "production"
+      ? "https://web.squarecdn.com/v1/square.js"
+      : "https://sandbox.web.squarecdn.com/v1/square.js";
+
+  const enabled = Boolean(
+    conn?.accessToken && applicationId && locationId && acceptOnlinePayments
+  );
+
+  return {
+    enabled,
+    environment,
+    applicationId: enabled ? applicationId : "",
+    locationId: enabled ? locationId : "",
+    sdkUrl,
+    syncOrders,
+    acceptOnlinePayments,
+  };
+}
+
 export async function clearSquareConnection(
   fallbackAccessToken?: string,
   fallbackEnvironment?: SquareEnvironment

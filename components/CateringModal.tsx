@@ -41,7 +41,7 @@ interface CateringModalProps {
 
 export default function CateringModal({
   triggerLabel = "Inquire About Catering",
-  triggerClassName = "rounded-none bg-queen-pink px-7 py-3.5 text-sm font-semibold text-white shadow-md shadow-queen-pink/25 transition-all hover:bg-queen-pink-dark",
+  triggerClassName = "w-full rounded-none bg-queen-pink px-7 py-3.5 text-center text-sm font-semibold text-white shadow-md shadow-queen-pink/25 transition-all hover:bg-queen-pink-dark sm:w-auto",
 }: CateringModalProps) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<CateringFormState>(INITIAL_FORM);
@@ -377,7 +377,7 @@ export default function CateringModal({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-none bg-queen-pink px-9 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-none bg-queen-pink px-9 py-4 font-display text-sm font-bold uppercase tracking-wider text-white transition-colors hover:bg-queen-pink-dark disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                 >
                   {submitting ? "SUBMITTING..." : "BOOK ROYAL BANQUET"}
                 </button>

@@ -55,6 +55,8 @@ export interface OrderLineItem {
   name: string;
   quantity: number;
   price: number;
+  sku?: string;
+  itemNumber?: number;
 }
 
 export type OrderStatus =
