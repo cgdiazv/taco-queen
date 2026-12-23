@@ -95,7 +95,7 @@ const ORDER_STATUSES: OrderStatus[] = [
 ];
 
 const INPUT_CLASS =
-  "w-full rounded-none border border-queen-rose/60 bg-white px-4 py-3 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink";
+  "w-full rounded-none border border-queen-rose/60 bg-white px-4 py-3 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink sm:text-sm";
 
 const LABEL_CLASS =
   "mb-1.5 block font-display text-xs font-bold uppercase tracking-wider text-queen-dark";
@@ -1127,7 +1127,7 @@ export default function AdminDashboard() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search #order, name, phone..."
-                    className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none"
+                    className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none sm:text-sm"
                   />
                 </div>
               </div>
@@ -1397,7 +1397,7 @@ export default function AdminDashboard() {
                     value={productSearchQuery}
                     onChange={(e) => setProductSearchQuery(e.target.value)}
                     placeholder="Search name, SKU, category..."
-                    className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none"
+                    className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none sm:text-sm"
                   />
                 </div>
               </div>

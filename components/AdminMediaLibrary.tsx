@@ -366,7 +366,7 @@ export default function AdminMediaLibrary({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search filename..."
-            className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none"
+            className="w-full rounded-none border border-queen-rose/60 bg-white px-3.5 py-2 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none sm:text-sm"
           />
         </div>
       </div>

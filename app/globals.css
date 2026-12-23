@@ -30,6 +30,8 @@
 
 html {
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -44,4 +46,16 @@ h3,
 h4,
 .font-display {
   font-family: var(--font-display);
+}
+
+/* Prevent iOS/mobile browser auto-zoom on form field focus (requires >= 16px)
+   while keeping manual pinch-zoom accessibility intact. */
+@media (pointer: coarse), (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
+      [type="button"]
+    ):not([type="submit"]):not([type="reset"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }

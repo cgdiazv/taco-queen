@@ -15,7 +15,7 @@ type AuthMode = "login" | "register";
 type AccountTab = "edit-account" | "recent-orders" | "addresses";
 
 const INPUT_CLASS =
-  "w-full rounded-none border border-queen-rose/60 bg-white px-4 py-3 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink";
+  "w-full rounded-none border border-queen-rose/60 bg-white px-4 py-3 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink sm:text-sm";
 
 const LABEL_CLASS =
   "mb-1.5 block font-display text-xs font-bold uppercase tracking-wider text-queen-dark";

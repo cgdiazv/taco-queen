@@ -32,7 +32,7 @@ const INITIAL_FORM: CateringFormState = {
 };
 
 const INPUT_CLASS =
-  "w-full rounded-none border border-neutral-400 bg-white px-4 py-3 text-sm text-queen-dark placeholder:text-neutral-500 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink";
+  "w-full rounded-none border border-neutral-400 bg-white px-4 py-3 text-base text-queen-dark placeholder:text-neutral-500 focus:border-queen-pink focus:outline-none focus:ring-1 focus:ring-queen-pink sm:text-sm";
 
 interface CateringModalProps {
   triggerLabel?: string;

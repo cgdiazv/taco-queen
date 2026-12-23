@@ -107,7 +107,7 @@ export default function MenuCatalog() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search tacos, horchata, fries..."
-            className="w-full rounded-none border border-queen-rose/50 bg-queen-blush/40 py-2.5 pl-4 pr-10 text-sm text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:bg-white focus:outline-none focus:ring-2 focus:ring-queen-pink/20"
+            className="w-full rounded-none border border-queen-rose/50 bg-queen-blush/40 py-2.5 pl-4 pr-10 text-base text-queen-dark placeholder:text-queen-muted/70 focus:border-queen-pink focus:bg-white focus:outline-none focus:ring-2 focus:ring-queen-pink/20 sm:text-sm"
           />
           <svg
             aria-hidden="true"
